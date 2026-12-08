@@ -59,20 +59,28 @@ npm start
 
 ---
 
-## Secure Local Demo Setup for Hackathon Evaluators
+## Evaluator Access (Published App & Local Setup)
 
-MediFlow AI **never ships hardcoded production credentials** and **never allows unauthenticated visitors to self-assign admin/approver roles**. Evaluators can test all three RBAC roles (`admin`, `approver`, `analyst`) locally using either of two secure paths:
+MediFlow AI **never ships hardcoded administrator passwords** and **never allows client-side auth bypass or role self-assignment**. Hackathon judges and evaluators can test every core workflow immediately on the published deployment or locally:
 
-### Option A — Automated Local Demo Seeder (Recommended for Local Evaluation)
+### Option A — Instant Published Evaluator Sandbox (Recommended for Hackathon Judges)
+1. Open MediFlow AI and click **Operator Sign In** in the top header (or trigger any protected action such as **Run AI Crisis Analysis** or **Approve**).
+2. Click the **"Try Demo — Evaluator Access"** button inside the login dialog—no administrator password is required.
+3. The backend (`POST /api/auth/demo-session`) mints a signed, time-limited (2h) Bearer token with the restricted server-assigned role **`demo_evaluator`** and provisions a **completely isolated in-memory sandbox store** for that session:
+   - **Allowed inside your isolated sandbox:** Run autonomous multi-agent AI analysis, query the AI Decision Assistant, approve/modify/dispatch/complete simulated stock transfers, approve/reject procurement proposals, reset Crisis Prevention Mode, adjust simulated inventory, and run Digital Twin stress simulations.
+   - **Strictly preserved safeguards:** Every simulated approval still enforces `X-Human-Approval-Confirmed: true` and deterministic Safety Validation guardrails; Gemini endpoints enforce per-session, per-IP demo anti-rotation, and global rate limits; your changes never affect other evaluators or the primary dataset.
+   - **Strictly blocked (`HTTP 403`):** Administrator-only user management (`/api/auth/users`), first-run bootstrap (`/api/auth/bootstrap-admin`), and primary dataset reset (`/api/data/reset`). Signing out immediately revokes the token and disposes the sandbox.
+
+### Option B — Automated Local Demo Seeder (Local Multi-Role Evaluation)
 ```bash
 npm run seed:demo-users
 ```
 This script generates random, high-entropy per-run demo passwords locally, hashes them with `crypto.scrypt` + unique salts into the gitignored `data/mediflow-users.json` store, and prints the one-time local credentials (`admin`, `approver`, `analyst`) to your terminal only.
 
-### Option B — Protected First-Run Admin Bootstrap via UI
+### Option C — Protected First-Run Admin Bootstrap via UI
 1. Set `ADMIN_SETUP_SECRET` in `.env` (minimum 12 characters) and restart the server.
-2. Click **Sign In** in the MediFlow AI top header → switch to **Admin Bootstrap** → enter the `ADMIN_SETUP_SECRET` along with your chosen administrator username and strong password.
-3. Once the first admin is registered, `/api/auth/bootstrap-admin` permanently locks (`HTTP 409`). Use **Data & Audit → Admin Operator Management** to provision `approver` and `analyst` accounts.
+2. Click **Operator Sign In** in the MediFlow AI top header → switch to **Initialize Admin** → enter the `ADMIN_SETUP_SECRET` along with your chosen administrator username and strong password.
+3. Once the first admin is registered, `/api/auth/bootstrap-admin` permanently locks (`HTTP 409`). Use **Dataset & Audit Log → Admin Operator Management** to provision `approver` and `analyst` accounts.
 
 ### Demo Walkthrough (5-Pillar Crisis Prevention Scenario)
 1. **Observe the Built-in Crisis:** On **Command Center** or **Forecasting**, inspect **Shamshabad Community Health Center (`FAC-08`) — Insulin Glargine (`MED-01`)**: `20` usable units at `5/day` → predicted stockout on **Day 4** (`25`-unit 14-day shortage before Day-10 confirmed PO of `60` units).
@@ -99,7 +107,7 @@ This script generates random, high-entropy per-run demo passwords locally, hashe
 | **1. Security** | Replaced insecure `/api/auth/operator-session` (`404`) with `crypto.scrypt` salted password login, constant-time verification, server-assigned RBAC (`admin`, `approver`, `analyst`), HMAC-SHA256 Bearer tokens held strictly in JS memory with revocation, `ADMIN_SETUP_SECRET`-protected first-run bootstrap, `X-Human-Approval-Confirmed` guard on approvals, strict Zod validation (`400`) on all API bodies, sliding-window rate limiters (`429` + `Retry-After`) on auth/AI/mutation routes, CSV formula-injection sanitization, and automated `npm run secret-scan`. |
 | **2. Code Quality** | Enabled strict TypeScript (`strict: true`, 0 errors), ESLint 10 + React Hooks linting (0 errors, 0 warnings), Prettier config, modularized `server/engines/*`, `server/security/*`, and `server/app.ts`, fixed production `npm run build` + `npm start` (`dist/server.mjs`), and added GitHub Actions CI (`.github/workflows/ci.yml`). |
 | **3. Efficiency** | WeakMap dataset-versioned cache with automatic invalidation on every store mutation (**36.2× to 22,220.5×** benchmarked speedups), compact Gemini tool payloads, and a non-dropping deferred auto-analysis trigger queue so concurrent mutations are never silently lost. |
-| **4. Testing** | Vitest + Supertest + `jsdom` + `axe-core` suite (**5 files, 34 tests, 0 failed**) covering independent hand-calculated forecasting/safety-stock math, all 22 agent tools, dynamic Supervisor delegation, security/RBAC/rate-limiting, idempotent stock reservations, and full 5-pillar HTTP E2E flows. **96.63% statement / 99.12% line coverage** on `server/engines/*`. |
+| **4. Testing** | Vitest + Supertest + `jsdom` + `axe-core` suite (**8 files, 50 tests, 0 failed**) covering independent hand-calculated forecasting/safety-stock math, all 22 agent tools, dynamic Supervisor delegation, security/RBAC/rate-limiting, evaluator sandbox isolation & layered Gemini rate limits, crisis replay consistency, 10-turn multi-turn AI conversation & long-reply compaction stress tests, Gemini 500/503/429/404/network failover, Cloud Run `trust proxy` & `/api/health` contracts, cross-module KPI consistency, and full 5-pillar HTTP E2E flows. **97.26% statement / 99.12% line coverage** on `server/engines/*`. |
 | **5. Accessibility** | Preserved existing visual design while implementing WCAG 2.1 AA skip link, semantic landmarks (`<header>`, `<nav>`, `<main>`), `aria-current="page"`, Escape-key modal close, `focus-visible` outlines, explicit `<label htmlFor>` / `aria-label` associations, `aria-live="polite"` notifications, and verified **0 critical/serious `axe-core` violations**. |
 | **6. Problem Statement Alignment** | Complete end-to-end delivery of all 5 pillars (Predictive Stockout, FEFO Expiry, Smart Redistribution, Intelligent Procurement, and Agentic Decision Intelligence) verified on a realistic 10-facility, 30-medicine simulated Hyderabad healthcare network with live Digital Twin impact quantification. |
 
@@ -114,18 +122,18 @@ npm ci                  # PASSED — fresh checkout, 456 packages, 0 high vulner
 npm run secret-scan     # PASSED — 0 hardcoded credentials or unignored sensitive files
 npm run lint            # PASSED — tsc --noEmit (strict: true), 0 errors
 npm run lint:eslint     # PASSED — eslint ., 0 errors, 0 warnings
-npm run test:coverage   # PASSED — 5/5 files, 37/37 tests passed
+npm run test:coverage   # PASSED — 8/8 files, 50/50 tests passed
 npm run benchmark       # PASSED — forecastAllPairs 181.88ms -> 0.008ms (22,220.5x)
 npm run build           # PASSED — Vite SPA + esbuild dist/server.mjs
 ```
 
-- **Critical Business Logic Coverage (`server/engines/*`):** `96.63%` Statements | `100.00%` Functions | `99.12%` Lines
-- **Executable Agent Tools (`server/tools.ts`):** `91.41%` Statements | `100.00%` Functions | `94.57%` Lines
-- **Security Layer (`server/security/*`):** `87.76%` Statements | `93.93%` Functions | `92.89%` Lines
-- **Gemini Orchestrator (`server/geminiAgents.ts`):** `79.06%` Statements | `87.50%` Functions | `79.78%` Lines
-- **Overall Tracked Backend:** `84.33%` Statements | `90.64%` Functions | `86.20%` Lines
+- **Critical Business Logic Coverage (`server/engines/*`):** `97.26%` Statements | `100.00%` Functions | `99.12%` Lines
+- **Executable Agent Tools (`server/tools.ts`):** `92.16%` Statements | `100.00%` Functions | `95.02%` Lines
+- **Security Layer (`server/security/*`):** `89.28%` Statements | `95.45%` Functions | `93.17%` Lines
+- **Gemini Orchestrator (`server/geminiAgents.ts`):** `80.70%` Statements | `90.54%` Functions | `81.49%` Lines
+- **Overall Tracked Backend:** `86.85%` Statements | `93.67%` Functions | `88.50%` Lines
 
 ### Live Gemini Verification & Known Architectural Notes
-- **Live Remote Gemini API Execution (VERIFIED):** Live model discovery (`GET /api/ai/models`) confirmed 15 non-deprecated Gemini models available for the configured API key including `gemini-3.5-flash` and `gemini-3.5-flash-lite`. Live `POST /api/ai/test-connection` failed fast (0 retries) on stale env overrides (`gemini-4-hydrogen` daily quota `429`; `gemini-2.5-flash` `404`) and verified **`gemini-3.5-flash`** live (`connected: true`, `mode: 'gemini'`, `structuredOutputVerified: true`, `functionCallingVerified: true`). A live Supervisor workflow (`WF-MXEC81IO`, `FAC-08`) completed in `gemini` mode on `gemini-3.5-flash` with 3 dynamic Gemini tool calls (`get_facility_inventory`, `predict_stockout`, `detect_expiring_batches`), a Zod-validated delegation plan, safety validation, and an evidence-grounded Decision Intelligence JSON brief. Live Decision Assistant (`POST /api/assistant/chat`) also verified automatic failover to **`gemini-3.5-flash-lite`** with live `predict_stockout` function calling.
-- **Intentionally Public Synthetic Read/Sandbox Routes:** Read-only simulated dashboard routes (`/api/overview`, `/api/forecasts`, `/api/expiry`, `/api/inventory/batches`, `/api/crisis-scenario`, `/api/ai/status`) and the isolated Digital Twin sandbox (`/api/digital-twin/simulate`) are intentionally public for synthetic demo inspection with sliding-window rate limiting and `X-MediFlow-Data-Scope` headers, whereas bulk CSV export (`/api/data/export-csv`), cache telemetry (`/api/metrics/cache`), AI routes, approvals, and mutations require authenticated RBAC tokens (see [`docs/API.md`](docs/API.md)).
-- **State Persistence:** Runtime inventory state and local operator accounts persist to gitignored JSON files under `data/` (`mediflow-state.json`, `mediflow-users.json`) for zero-dependency portability; production multi-instance deployments should swap the store adapter to a managed relational or document database.
+- **Live Remote Gemini API Execution:** Previously verified live model discovery (`GET /api/ai/models`, 15 non-deprecated models including `gemini-3.5-flash` and `gemini-3.5-flash-lite`), dual capability probe (`connected: true`, `structuredOutputVerified: true`, `functionCallingVerified: true`), live Supervisor workflow (`WF-MXEC81IO`, `gemini-3.5-flash`), and live Decision Assistant failover (`gemini-3.5-flash-lite`). When `GEMINI_API_KEY` is absent or quotas are exhausted, the server honestly reports `connected: false` and operates in functional **Algorithm-Only Fallback Mode**.
+- **Cloud Run & Ephemeral Storage Behavior:** Production server (`dist/server.mjs`) binds to `0.0.0.0:$PORT`, enables `trust proxy` (`1`) for accurate per-client IP rate limiting behind Cloud Run load balancers, serves `GET /api/health`, returns JSON `404` for unknown `/api/*` routes, sets immutable cache headers on hashed `/assets/*`, and handles `SIGTERM`/`SIGINT` gracefully. **Storage limitation:** Evaluator demo sandboxes are intentionally in-memory (2h TTL, cleared on logout or container restart) and primary simulated state persists to local JSON files under `data/` (ephemeral across Cloud Run cold starts/redeployments; multi-instance production deployments should attach a managed database and shared session/rate-limit store).
+- **Intentionally Public Synthetic Read/Sandbox Routes:** Read-only simulated dashboard routes (`/api/overview`, `/api/forecasts`, `/api/expiry`, `/api/inventory/batches`, `/api/crisis-scenario`, `/api/ai/status`, `/api/health`) and the isolated Digital Twin sandbox (`/api/digital-twin/simulate`) are intentionally public for synthetic demo inspection with sliding-window rate limiting and `X-MediFlow-Data-Scope` headers, whereas bulk CSV export (`/api/data/export-csv`), cache telemetry (`/api/metrics/cache`), AI routes, approvals, and mutations require authenticated RBAC tokens (see [`docs/API.md`](docs/API.md)).

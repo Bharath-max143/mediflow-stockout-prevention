@@ -15,7 +15,7 @@ export type ProcurementStatus = 'Proposed' | 'Approved' | 'Rejected' | 'Ordered'
 
 export type PurchaseOrderStatus = 'Pending' | 'Confirmed' | 'Delayed' | 'Received' | 'Cancelled';
 
-export type OperatorRole = 'admin' | 'approver' | 'analyst';
+export type OperatorRole = 'admin' | 'approver' | 'analyst' | 'demo_evaluator';
 
 export type AgentId =
   | 'supervisor'

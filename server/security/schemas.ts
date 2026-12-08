@@ -27,6 +27,12 @@ export const CreateOperatorSchema = z
   })
   .strict();
 
+export const DemoSessionSchema = z
+  .object({
+    evaluatorName: z.string().trim().min(2).max(40).optional(),
+  })
+  .strict();
+
 export const AdjustBatchSchema = z
   .object({
     quantity: z.number().finite().int().min(0).max(100_000),
@@ -99,7 +105,7 @@ export const AssistantChatSchema = z
         z
           .object({
             role: z.enum(['user', 'assistant']),
-            content: z.string().max(2000),
+            content: z.string().max(12000),
           })
           .strict()
       )

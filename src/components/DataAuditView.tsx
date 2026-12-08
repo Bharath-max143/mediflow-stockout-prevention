@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Download, RotateCcw, Upload, UserPlus } from 'lucide-react';
 import type { OperatorRole } from '../shared/types';
 import { api, type OverviewPayload, type PublicOperatorUser } from '../lib/api';
@@ -43,6 +43,9 @@ export function DataAuditView({
   const [importResult, setImportResult] = useState<string | null>(null);
   const [editingBatchId, setEditingBatchId] = useState<string | null>(null);
   const [editQty, setEditQty] = useState<number>(0);
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const skipNextBatchRefreshRef = useRef(false);
 
   // Admin-only RBAC Operator Management
   const [users, setUsers] = useState<PublicOperatorUser[]>([]);
@@ -59,6 +62,10 @@ export function DataAuditView({
   }, [facilityFilter]);
 
   useEffect(() => {
+    if (skipNextBatchRefreshRef.current) {
+      skipNextBatchRefreshRef.current = false;
+      return;
+    }
     void loadBatches();
   }, [loadBatches, overview.kpis.totalUsableInventory]);
 
@@ -73,27 +80,50 @@ export function DataAuditView({
       .catch(() => setUsers([]));
   }, [operatorRole]);
 
-  const handleSaveBatch = async (batchId: string) => {
+  const handleSaveBatch = async (batchId: string, reservedQuantity: number) => {
+    if (busyRef.current) return;
     if (!operatorAuthorized) {
       onRequireAuth();
       return;
     }
+    if (!Number.isInteger(editQty) || editQty < reservedQuantity || editQty > 500000) {
+      onNotify(
+        `Batch quantity must be a whole number between ${reservedQuantity} (reserved) and 500,000.`,
+        'error'
+      );
+      return;
+    }
+    busyRef.current = true;
+    setBusy(true);
     try {
       await api.adjustBatch(batchId, editQty);
       setEditingBatchId(null);
       onNotify('Simulated batch quantity updated. Debounced autonomous re-analysis queued.');
       await loadBatches();
+      skipNextBatchRefreshRef.current = true;
       onRefresh();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Update failed', 'error');
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
     }
   };
 
   const handleImportCsv = async () => {
+    if (busyRef.current) return;
     if (!operatorAuthorized) {
       onRequireAuth();
       return;
     }
+    if (!csvText.trim()) {
+      const msg = 'CSV payload cannot be empty.';
+      setImportResult(msg);
+      onNotify(msg, 'error');
+      return;
+    }
+    busyRef.current = true;
+    setBusy(true);
     try {
       const res = await api.importCsv(csvText);
       const summary = `Imported ${res.importedCount} new and updated ${res.updatedCount} existing batches.${
@@ -102,32 +132,46 @@ export function DataAuditView({
       setImportResult(summary);
       onNotify('CSV validated & imported. Automatic agent analysis queued.');
       await loadBatches();
+      skipNextBatchRefreshRef.current = true;
       onRefresh();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'CSV import failed';
       setImportResult(msg);
       onNotify(msg, 'error');
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
     }
   };
 
   const handleResetDemo = async () => {
+    if (busyRef.current) return;
     if (operatorRole !== 'admin') {
       onRequireAuth();
       onNotify('Administrator role is required to reset the simulated dataset.', 'error');
       return;
     }
+    busyRef.current = true;
+    setBusy(true);
     try {
       await api.resetDemoData();
       onNotify('Simulated Hyderabad healthcare dataset reset to reproducible baseline seed.');
       await loadBatches();
+      skipNextBatchRefreshRef.current = true;
       onRefresh();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Reset failed', 'error');
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
     }
   };
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
     try {
       const res = await api.createUser({
         username: newUsername.trim(),
@@ -142,14 +186,20 @@ export function DataAuditView({
       onNotify(`Created ${res.user.role} operator "${res.user.username}".`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to create operator', 'error');
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
     }
   };
 
   const handleExportCsv = async () => {
+    if (busyRef.current) return;
     if (!operatorRole) {
       onRequireAuth();
       return;
     }
+    busyRef.current = true;
+    setBusy(true);
     try {
       const csv = await api.exportInventoryCsv();
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
@@ -164,6 +214,9 @@ export function DataAuditView({
       onNotify('Exported simulated inventory CSV.');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to export CSV', 'error');
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
     }
   };
 
@@ -233,8 +286,9 @@ export function DataAuditView({
             </label>
             <button
               type="button"
+              disabled={busy}
               onClick={handleImportCsv}
-              className="px-4 py-2 text-xs font-medium rounded-lg bg-teal-600 hover:bg-teal-700 text-white flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              className="px-4 py-2 text-xs font-medium rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" aria-hidden="true" />
               Validate &amp; Import CSV
@@ -311,8 +365,9 @@ export function DataAuditView({
                         <div className="inline-flex gap-1.5">
                           <button
                             type="button"
-                            onClick={() => void handleSaveBatch(b.id)}
-                            className="text-teal-700 dark:text-teal-400 font-semibold hover:underline cursor-pointer"
+                            disabled={busy}
+                            onClick={() => void handleSaveBatch(b.id, b.reservedQuantity)}
+                            className="text-teal-700 dark:text-teal-400 font-semibold hover:underline disabled:opacity-50 cursor-pointer"
                           >
                             Save
                           </button>

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Send, ShieldCheck, Terminal } from 'lucide-react';
 import { api } from '../lib/api';
 
@@ -11,6 +11,7 @@ interface ChatTurn {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  isError?: boolean;
   mode?: 'gemini' | 'algorithm_fallback';
   modelName?: string;
   latencyMs?: number;
@@ -21,6 +22,16 @@ interface ChatTurn {
     durationMs: number;
   }>;
   errorNotice?: string;
+}
+
+const MAX_QUESTION_CHARS = 1500;
+const MAX_HISTORY_TURNS = 8;
+const MAX_HISTORY_ITEM_CHARS = 1800;
+
+function compactHistoryTurn(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= MAX_HISTORY_ITEM_CHARS) return trimmed;
+  return `${trimmed.slice(0, MAX_HISTORY_ITEM_CHARS - 20)}... [truncated]`;
 }
 
 const SAMPLE_QUESTIONS = [
@@ -46,35 +57,45 @@ export function DecisionAssistantView({
   ]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
 
   const sendQuestion = async (q: string) => {
     const trimmed = q.trim();
-    if (!trimmed || sending) return;
+    if (!trimmed || sendingRef.current) return;
     if (!operatorAuthenticated) {
       onRequireAuth();
       return;
     }
 
+    const boundedQuestion =
+      trimmed.length > MAX_QUESTION_CHARS ? trimmed.slice(0, MAX_QUESTION_CHARS) : trimmed;
+
+    // Build prior conversation history BEFORE appending the new turn (avoids duplicating the question
+    // and compacts long AI responses so history stays concise and always passes backend validation).
+    const apiHistory = messages
+      .filter((m) => m.id !== 'welcome' && !m.isError)
+      .slice(-MAX_HISTORY_TURNS)
+      .map((m) => ({
+        role: m.role,
+        content: compactHistoryTurn(m.content),
+      }));
+
     const userMsg: ChatTurn = {
-      id: `u-${Date.now()}`,
+      id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       role: 'user',
-      content: trimmed,
+      content: boundedQuestion,
     };
-    const nextHistory = [...messages, userMsg];
-    setMessages(nextHistory);
+    sendingRef.current = true;
+    setMessages((prev) => [...prev, userMsg]);
     setInput('');
     setSending(true);
 
     try {
-      const apiHistory = nextHistory
-        .filter((m) => m.id !== 'welcome')
-        .slice(-6)
-        .map((m) => ({ role: m.role, content: m.content }));
-      const res = await api.chatAssistant(trimmed, apiHistory);
+      const res = await api.chatAssistant(boundedQuestion, apiHistory);
       setMessages((prev) => [
         ...prev,
         {
-          id: `a-${Date.now()}`,
+          id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           role: 'assistant',
           content: res.reply,
           mode: res.mode,
@@ -88,12 +109,14 @@ export function DecisionAssistantView({
       setMessages((prev) => [
         ...prev,
         {
-          id: `e-${Date.now()}`,
+          id: `e-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           role: 'assistant',
+          isError: true,
           content: `Request failed: ${err instanceof Error ? err.message : 'Unknown error'}`,
         },
       ]);
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   };
@@ -204,6 +227,7 @@ export function DecisionAssistantView({
           <input
             id="assistant-question-input"
             type="text"
+            maxLength={MAX_QUESTION_CHARS}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="Ask about shortages, donor surplus, expiry risk, procurement, or what-if demand surges..."

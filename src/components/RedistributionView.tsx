@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { CheckCircle2, Edit3, ShieldCheck, Truck, XCircle } from 'lucide-react';
 import type { TransferProposal, TransferStatus } from '../shared/types';
 import { api, formatInr, type OverviewPayload } from '../lib/api';
@@ -31,6 +31,7 @@ export function RedistributionView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editQty, setEditQty] = useState<number>(0);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const busyRef = useRef(false);
 
   const facilityName = (id: string) =>
     overview.facilities.find((f) => f.id === id)?.name.replace(' (Sim)', '') ?? id;
@@ -40,10 +41,12 @@ export function RedistributionView({
   };
 
   const runAction = async (id: string, fn: () => Promise<unknown>, successMsg: string) => {
+    if (busyRef.current) return;
     if (!operatorAuthorized) {
       onRequireAuth();
       return;
     }
+    busyRef.current = true;
     setBusyId(id);
     try {
       await fn();
@@ -53,6 +56,7 @@ export function RedistributionView({
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Action failed', 'error');
     } finally {
+      busyRef.current = false;
       setBusyId(null);
     }
   };
@@ -189,13 +193,17 @@ export function RedistributionView({
                       />
                       <button
                         disabled={isBusy}
-                        onClick={() =>
-                          runAction(
+                        onClick={() => {
+                          if (!Number.isInteger(editQty) || editQty < 1 || editQty > 100000) {
+                            onNotify('Transfer quantity must be a whole number between 1 and 100,000.', 'error');
+                            return;
+                          }
+                          void runAction(
                             tp.id,
                             () => api.modifyTransfer(tp.id, editQty),
                             `Revalidated and updated ${tp.id} to ${editQty} units.`
-                          )
-                        }
+                          );
+                        }}
                         className="px-3 py-1.5 text-xs font-medium rounded-lg bg-teal-600 hover:bg-teal-700 text-white whitespace-nowrap cursor-pointer"
                       >
                         Revalidate & Save

@@ -11,6 +11,7 @@ import {
 } from './engines.ts';
 import {
   chatWithDecisionAssistant,
+  disposeSessionWorkflowState,
   getActiveWorkflowRun,
   getConnectionStatus,
   listAvailableGeminiModels,
@@ -21,8 +22,10 @@ import {
 import { CRISIS_SCENARIO_IDS } from './seedData.ts';
 import { authService, type AuthenticatedOperator } from './security/auth.ts';
 import {
+  aiLayeredRateLimiter,
   aiRateLimiter,
   authRateLimiter,
+  demoSessionCreateRateLimiter,
   exportRateLimiter,
   mutationRateLimiter,
   readRateLimiter,
@@ -35,6 +38,7 @@ import {
   CreateOperatorSchema,
   CsvImportSchema,
   DelayPoSchema,
+  DemoSessionSchema,
   DigitalTwinSchema,
   LoginSchema,
   ModifyTransferSchema,
@@ -42,7 +46,13 @@ import {
   RiskThresholdsSchema,
   RunAgentsSchema,
 } from './security/schemas.ts';
-import { sanitizeText, store } from './store.ts';
+import {
+  disposeDemoSession,
+  getActiveDemoSessionCount,
+  runWithDemoSession,
+  sanitizeText,
+  store,
+} from './store.ts';
 
 declare global {
   namespace Express {
@@ -116,8 +126,29 @@ function requireHumanConfirmHeader(req: Request, res: Response, next: NextFuncti
 
 export function createApp(options?: { enableAutoAnalysis?: boolean }): Express {
   const app = express();
+  // Cloud Run / reverse-proxy compatibility: accurately resolve client IP from X-Forwarded-For
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
   app.use(express.json({ limit: '1mb' }));
   app.use(express.text({ type: 'text/csv', limit: '600kb' }));
+
+  // Lightweight Cloud Run liveness/readiness probe (exposes zero secrets)
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      status: 'ok',
+      service: 'mediflow-ai',
+      timestamp: new Date().toISOString(),
+      uptimeSec: Math.round(process.uptime()),
+      activeDemoSessions: getActiveDemoSessionCount(),
+      storageMode: 'ephemeral-json-plus-in-memory-demo-sandboxes',
+    });
+  });
 
   // Reject malformed JSON syntax cleanly with HTTP 400
   app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
@@ -126,6 +157,24 @@ export function createApp(options?: { enableAutoAnalysis?: boolean }): Express {
       return;
     }
     next(err);
+  });
+
+  // Resolve verified demo_evaluator tokens into their isolated in-memory sandbox store
+  // so every read, simulation, AI workflow, and simulated approval stays strictly session-scoped.
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const token = extractBearerToken(req);
+    const session = token ? authService.verifyToken(token) : null;
+    if (session) {
+      req.operator = session;
+      if (session.role === 'demo_evaluator' && session.demoSessionId) {
+        res.setHeader('X-MediFlow-Session-Scope', 'isolated-demo-sandbox');
+        runWithDemoSession(session.demoSessionId, () => {
+          next();
+        });
+        return;
+      }
+    }
+    next();
   });
 
   if (options?.enableAutoAnalysis !== false) {
@@ -201,16 +250,54 @@ export function createApp(options?: { enableAutoAnalysis?: boolean }): Express {
     res.json({ token: auth.token, session: auth.session });
   });
 
+  app.post('/api/auth/demo-session', authRateLimiter, demoSessionCreateRateLimiter, (req, res) => {
+    const parsed = parseBody(DemoSessionSchema, req.body ?? {}, res);
+    if (!parsed.ok) return;
+
+    const auth = authService.issueDemoSession(parsed.data.evaluatorName);
+    const demoSessionId = auth.session.demoSessionId!;
+
+    runWithDemoSession(demoSessionId, () => {
+      store.addAudit(
+        auth.session.operatorName,
+        'DEMO_EVALUATOR_SESSION_STARTED',
+        'auth',
+        demoSessionId,
+        `Started isolated evaluator sandbox session "${demoSessionId}" with server-assigned restricted role "demo_evaluator".`
+      );
+    });
+
+    res.setHeader('X-MediFlow-Session-Scope', 'isolated-demo-sandbox');
+    res.status(201).json({
+      token: auth.token,
+      session: auth.session,
+      permissions: {
+        isolatedSandbox: true,
+        canRunAiAnalysis: true,
+        canApproveSimulatedTransfers: true,
+        canApproveSimulatedProcurement: true,
+        canRunDigitalTwin: true,
+        canManageUsers: false,
+        canResetPrimaryDataset: false,
+      },
+    });
+  });
+
   app.post('/api/auth/logout', requireAuth(), (req, res) => {
     const token = extractBearerToken(req);
     authService.revokeToken(token);
-    store.addAudit(
-      req.operator!.operatorName,
-      'OPERATOR_SIGNED_OUT',
-      'auth',
-      req.operator!.username,
-      `Operator "${req.operator!.operatorName}" signed out and revoked active session token.`
-    );
+    if (req.operator!.role === 'demo_evaluator' && req.operator!.demoSessionId) {
+      disposeSessionWorkflowState(req.operator!.demoSessionId);
+      disposeDemoSession(req.operator!.demoSessionId);
+    } else {
+      store.addAudit(
+        req.operator!.operatorName,
+        'OPERATOR_SIGNED_OUT',
+        'auth',
+        req.operator!.username,
+        `Operator "${req.operator!.operatorName}" signed out and revoked active session token.`
+      );
+    }
     res.json({ ok: true });
   });
 
@@ -257,9 +344,14 @@ export function createApp(options?: { enableAutoAnalysis?: boolean }): Express {
   // Operational telemetry (/api/metrics/cache) and bulk CSV export require login.
   // ============================================================================
 
-  app.get('/api/metrics/cache', requireAuth(['admin', 'approver', 'analyst']), readRateLimiter, (_req, res) => {
-    res.json(getCacheStats());
-  });
+  app.get(
+    '/api/metrics/cache',
+    requireAuth(['admin', 'approver', 'analyst', 'demo_evaluator']),
+    readRateLimiter,
+    (_req, res) => {
+      res.json(getCacheStats());
+    }
+  );
 
   app.get('/api/overview', readRateLimiter, (_req, res) => {
     res.setHeader('X-MediFlow-Data-Scope', 'synthetic-demo-read-only');
@@ -371,7 +463,7 @@ export function createApp(options?: { enableAutoAnalysis?: boolean }): Express {
 
   app.put(
     '/api/settings/thresholds',
-    requireAuth(['admin', 'approver']),
+    requireAuth(['admin', 'approver', 'demo_evaluator']),
     requireHumanConfirmHeader,
     mutationRateLimiter,
     (req, res) => {
@@ -431,7 +523,7 @@ export function createApp(options?: { enableAutoAnalysis?: boolean }): Express {
 
   app.patch(
     '/api/inventory/batches/:id',
-    requireAuth(['admin', 'approver']),
+    requireAuth(['admin', 'approver', 'demo_evaluator']),
     requireHumanConfirmHeader,
     mutationRateLimiter,
     (req, res) => {
@@ -449,7 +541,7 @@ export function createApp(options?: { enableAutoAnalysis?: boolean }): Express {
 
   app.post(
     '/api/purchase-orders/:id/delay',
-    requireAuth(['admin', 'approver']),
+    requireAuth(['admin', 'approver', 'demo_evaluator']),
     requireHumanConfirmHeader,
     mutationRateLimiter,
     (req, res) => {
@@ -471,7 +563,7 @@ export function createApp(options?: { enableAutoAnalysis?: boolean }): Express {
 
   app.post(
     '/api/proposals/transfer/:id/modify',
-    requireAuth(['admin', 'approver']),
+    requireAuth(['admin', 'approver', 'demo_evaluator']),
     requireHumanConfirmHeader,
     mutationRateLimiter,
     (req, res) => {
@@ -492,7 +584,7 @@ export function createApp(options?: { enableAutoAnalysis?: boolean }): Express {
 
   app.post(
     '/api/proposals/transfer/:id/approve',
-    requireAuth(['admin', 'approver']),
+    requireAuth(['admin', 'approver', 'demo_evaluator']),
     requireHumanConfirmHeader,
     mutationRateLimiter,
     (req, res) => {
@@ -507,7 +599,7 @@ export function createApp(options?: { enableAutoAnalysis?: boolean }): Express {
 
   app.post(
     '/api/proposals/transfer/:id/dispatch',
-    requireAuth(['admin', 'approver']),
+    requireAuth(['admin', 'approver', 'demo_evaluator']),
     requireHumanConfirmHeader,
     mutationRateLimiter,
     (req, res) => {
@@ -522,7 +614,7 @@ export function createApp(options?: { enableAutoAnalysis?: boolean }): Express {
 
   app.post(
     '/api/proposals/transfer/:id/complete',
-    requireAuth(['admin', 'approver']),
+    requireAuth(['admin', 'approver', 'demo_evaluator']),
     requireHumanConfirmHeader,
     mutationRateLimiter,
     (req, res) => {
@@ -537,7 +629,7 @@ export function createApp(options?: { enableAutoAnalysis?: boolean }): Express {
 
   app.post(
     '/api/proposals/transfer/:id/reject',
-    requireAuth(['admin', 'approver']),
+    requireAuth(['admin', 'approver', 'demo_evaluator']),
     requireHumanConfirmHeader,
     mutationRateLimiter,
     (req, res) => {
@@ -560,7 +652,7 @@ export function createApp(options?: { enableAutoAnalysis?: boolean }): Express {
 
   app.post(
     '/api/proposals/transfer/:id/cancel',
-    requireAuth(['admin', 'approver']),
+    requireAuth(['admin', 'approver', 'demo_evaluator']),
     requireHumanConfirmHeader,
     mutationRateLimiter,
     (req, res) => {
@@ -583,7 +675,7 @@ export function createApp(options?: { enableAutoAnalysis?: boolean }): Express {
 
   app.post(
     '/api/proposals/procurement/:id/approve',
-    requireAuth(['admin', 'approver']),
+    requireAuth(['admin', 'approver', 'demo_evaluator']),
     requireHumanConfirmHeader,
     mutationRateLimiter,
     (req, res) => {
@@ -598,7 +690,7 @@ export function createApp(options?: { enableAutoAnalysis?: boolean }): Express {
 
   app.post(
     '/api/proposals/procurement/:id/reject',
-    requireAuth(['admin', 'approver']),
+    requireAuth(['admin', 'approver', 'demo_evaluator']),
     requireHumanConfirmHeader,
     mutationRateLimiter,
     (req, res) => {
@@ -617,7 +709,7 @@ export function createApp(options?: { enableAutoAnalysis?: boolean }): Express {
 
   app.get(
     '/api/data/export-csv',
-    requireAuth(['admin', 'approver', 'analyst']),
+    requireAuth(['admin', 'approver', 'analyst', 'demo_evaluator']),
     exportRateLimiter,
     (req, res) => {
       const csv = store.exportInventoryCsv();
@@ -636,7 +728,7 @@ export function createApp(options?: { enableAutoAnalysis?: boolean }): Express {
 
   app.post(
     '/api/data/import-csv',
-    requireAuth(['admin', 'approver']),
+    requireAuth(['admin', 'approver', 'demo_evaluator']),
     requireHumanConfirmHeader,
     mutationRateLimiter,
     (req, res) => {
@@ -675,8 +767,8 @@ export function createApp(options?: { enableAutoAnalysis?: boolean }): Express {
 
   app.post(
     '/api/ai/test-connection',
-    requireAuth(['admin', 'approver', 'analyst']),
-    aiRateLimiter,
+    requireAuth(['admin', 'approver', 'analyst', 'demo_evaluator']),
+    aiLayeredRateLimiter,
     async (_req, res) => {
       const status = await testGeminiConnection();
       res.json(status);
@@ -685,42 +777,52 @@ export function createApp(options?: { enableAutoAnalysis?: boolean }): Express {
 
   app.get(
     '/api/ai/models',
-    requireAuth(['admin', 'approver', 'analyst']),
-    aiRateLimiter,
+    requireAuth(['admin', 'approver', 'analyst', 'demo_evaluator']),
+    aiLayeredRateLimiter,
     async (_req, res) => {
       const result = await listAvailableGeminiModels();
       res.json(result);
     }
   );
 
-  app.post('/api/agents/run', requireAuth(['admin', 'approver', 'analyst']), aiRateLimiter, async (req, res) => {
-    const parsed = parseBody(RunAgentsSchema, req.body ?? {}, res);
-    if (!parsed.ok) return;
+  app.post(
+    '/api/agents/run',
+    requireAuth(['admin', 'approver', 'analyst', 'demo_evaluator']),
+    aiLayeredRateLimiter,
+    async (req, res) => {
+      const parsed = parseBody(RunAgentsSchema, req.body ?? {}, res);
+      if (!parsed.ok) return;
 
-    const existing = getActiveWorkflowRun();
-    if (existing && existing.status === 'running') {
-      res.json({ started: false, alreadyRunning: true, run: existing });
-      return;
+      const existing = getActiveWorkflowRun();
+      if (existing && existing.status === 'running') {
+        res.json({ started: false, alreadyRunning: true, run: existing });
+        return;
+      }
+
+      const promise = runAutonomousWorkflow({
+        objective: parsed.data.objective ? sanitizeText(parsed.data.objective) : undefined,
+        triggerType: parsed.data.triggerType
+          ? sanitizeText(parsed.data.triggerType)
+          : `Manual Autonomous Analysis (${req.operator!.username})`,
+        scopeFacilityId: parsed.data.scopeFacilityId,
+        scopeMedicineId: parsed.data.scopeMedicineId,
+      });
+      await new Promise((r) => setTimeout(r, 150));
+      const current = getActiveWorkflowRun();
+      res.json({ started: true, run: current });
+      void promise;
     }
+  );
 
-    const promise = runAutonomousWorkflow({
-      objective: parsed.data.objective ? sanitizeText(parsed.data.objective) : undefined,
-      triggerType: parsed.data.triggerType
-        ? sanitizeText(parsed.data.triggerType)
-        : `Manual Autonomous Analysis (${req.operator!.username})`,
-      scopeFacilityId: parsed.data.scopeFacilityId,
-      scopeMedicineId: parsed.data.scopeMedicineId,
-    });
-    await new Promise((r) => setTimeout(r, 150));
-    const current = getActiveWorkflowRun();
-    res.json({ started: true, run: current });
-    void promise;
-  });
-
-  app.post('/api/agents/stop', requireAuth(['admin', 'approver', 'analyst']), aiRateLimiter, (_req, res) => {
-    const stopped = requestStopWorkflow();
-    res.json({ stopped, run: getActiveWorkflowRun() });
-  });
+  app.post(
+    '/api/agents/stop',
+    requireAuth(['admin', 'approver', 'analyst', 'demo_evaluator']),
+    aiRateLimiter,
+    (_req, res) => {
+      const stopped = requestStopWorkflow();
+      res.json({ stopped, run: getActiveWorkflowRun() });
+    }
+  );
 
   app.get('/api/crisis-scenario', readRateLimiter, (_req, res) => {
     res.setHeader('X-MediFlow-Data-Scope', 'synthetic-demo-read-only');
@@ -848,7 +950,7 @@ export function createApp(options?: { enableAutoAnalysis?: boolean }): Express {
 
   app.post(
     '/api/crisis-scenario/reset',
-    requireAuth(['admin', 'approver']),
+    requireAuth(['admin', 'approver', 'demo_evaluator']),
     requireHumanConfirmHeader,
     mutationRateLimiter,
     (req, res) => {
@@ -872,8 +974,8 @@ export function createApp(options?: { enableAutoAnalysis?: boolean }): Express {
 
   app.post(
     '/api/assistant/chat',
-    requireAuth(['admin', 'approver', 'analyst']),
-    aiRateLimiter,
+    requireAuth(['admin', 'approver', 'analyst', 'demo_evaluator']),
+    aiLayeredRateLimiter,
     async (req, res) => {
       const parsed = parseBody(AssistantChatSchema, req.body, res);
       if (!parsed.ok) return;
@@ -881,6 +983,11 @@ export function createApp(options?: { enableAutoAnalysis?: boolean }): Express {
       res.json(response);
     }
   );
+
+  // Return clean JSON 404 for unknown /api/* routes rather than falling through to SPA HTML
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
 
   // Generic error handler — never leaks stack traces to clients
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {

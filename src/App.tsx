@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Bot,
@@ -27,6 +27,8 @@ import {
   getOperatorSession,
   loginOperator,
   logoutOperator,
+  registerUnauthorizedHandler,
+  startDemoEvaluatorSession,
   type AuthSystemStatus,
   type OperatorSessionInfo,
   type OverviewPayload,
@@ -91,9 +93,12 @@ export default function App() {
   const [displayNameInput, setDisplayNameInput] = useState('');
   const [setupSecretInput, setSetupSecretInput] = useState('');
   const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [demoStarting, setDemoStarting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [toast, setToast] = useState<{ msg: string; type: 'info' | 'error' } | null>(null);
+  const loadInFlightRef = useRef<Promise<void> | null>(null);
+  const runStartInFlightRef = useRef(false);
 
   const notify = useCallback((msg: string, type: 'info' | 'error' = 'info') => {
     setToast({ msg, type });
@@ -109,6 +114,19 @@ export default function App() {
     document.documentElement.classList.toggle('dark', darkMode);
   }, [darkMode]);
 
+  // Automatically recover when an operator or demo session expires or the server restarts
+  useEffect(() => {
+    registerUnauthorizedHandler(() => {
+      setOperator(null);
+      setAuthModalOpen(true);
+      notify(
+        'Your session expired or the server restarted. Sign in or click "Try Demo — Evaluator Access" to start a fresh sandbox.',
+        'error'
+      );
+    });
+    return () => registerUnauthorizedHandler(null);
+  }, [notify]);
+
   // Escape key closes modal or mobile drawer (WCAG keyboard requirement)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -122,26 +140,35 @@ export default function App() {
   }, [authModalOpen, mobileMenuOpen]);
 
   const loadAll = useCallback(async () => {
-    try {
-      const [ov, aiSt, aSt] = await Promise.all([api.getOverview(), api.getAiStatus(), fetchAuthStatus()]);
-      setOverview(ov);
-      setConnection(aiSt.connection);
-      setActiveRun(aiSt.activeRun);
-      setWorkflowHistory(aiSt.history);
-      setAuthStatus(aSt);
-      setRefreshKey((k) => k + 1);
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Failed to load server state', 'error');
+    if (loadInFlightRef.current) {
+      return loadInFlightRef.current;
     }
+    const promise = (async () => {
+      try {
+        const [ov, aiSt, aSt] = await Promise.all([api.getOverview(), api.getAiStatus(), fetchAuthStatus()]);
+        setOverview(ov);
+        setConnection(aiSt.connection);
+        setActiveRun(aiSt.activeRun);
+        setWorkflowHistory(aiSt.history);
+        setAuthStatus(aSt);
+        setRefreshKey((k) => k + 1);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Failed to load server state', 'error');
+      } finally {
+        loadInFlightRef.current = null;
+      }
+    })();
+    loadInFlightRef.current = promise;
+    return promise;
   }, [notify]);
 
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
 
-  // Poll live agent execution status while workflow is actively running
+  // Poll live agent execution status while workflow is actively running (skip duplicate poll while Crisis view tracks its own run)
   useEffect(() => {
-    if (activeRun?.status !== 'running') return;
+    if (activeRun?.status !== 'running' || activeTab === 'crisis') return;
     const interval = setInterval(async () => {
       try {
         const aiSt = await api.getAiStatus();
@@ -156,9 +183,9 @@ export default function App() {
       } catch {
         // ignore transient poll error
       }
-    }, 900);
+    }, 1000);
     return () => clearInterval(interval);
-  }, [activeRun?.status]);
+  }, [activeRun?.status, activeTab]);
 
   const openAuthModal = useCallback(() => {
     setAuthError(null);
@@ -207,6 +234,10 @@ export default function App() {
       notify('Please sign in to trigger the autonomous 7-agent workflow.', 'error');
       return null;
     }
+    if (runStartInFlightRef.current) {
+      return activeRun;
+    }
+    runStartInFlightRef.current = true;
     try {
       const res = await api.runAutonomousAgents(opts);
       setActiveRun(res.run);
@@ -220,6 +251,8 @@ export default function App() {
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed to start autonomous workflow', 'error');
       return null;
+    } finally {
+      runStartInFlightRef.current = false;
     }
   };
 
@@ -260,8 +293,7 @@ export default function App() {
       setAuthModalOpen(false);
       setPasswordInput('');
       setSetupSecretInput('');
-      const st = await fetchAuthStatus();
-      setAuthStatus(st);
+      await loadAll();
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Authentication failed');
     } finally {
@@ -269,13 +301,40 @@ export default function App() {
     }
   };
 
-  const handleSignOut = async () => {
-    await logoutOperator();
-    setOperator(null);
-    notify('Operator session signed out and token revoked.');
+  const handleStartDemoAccess = async () => {
+    setDemoStarting(true);
+    setAuthError(null);
+    try {
+      const sess = await startDemoEvaluatorSession();
+      setOperator(sess);
+      setAuthModalOpen(false);
+      setPasswordInput('');
+      setSetupSecretInput('');
+      await loadAll();
+      notify(
+        `Evaluator sandbox active (${sess.operatorName}). Isolated inventory, AI analysis, simulated approvals, procurement, and Digital Twin are enabled.`
+      );
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Unable to start evaluator demo session');
+    } finally {
+      setDemoStarting(false);
+    }
   };
 
-  const canApprove = operator?.role === 'admin' || operator?.role === 'approver';
+  const handleSignOut = async () => {
+    const wasDemo = Boolean(operator?.isDemo);
+    await logoutOperator();
+    setOperator(null);
+    await loadAll();
+    notify(
+      wasDemo
+        ? 'Evaluator demo session ended and isolated sandbox disposed.'
+        : 'Operator session signed out and token revoked.'
+    );
+  };
+
+  const canApprove =
+    operator?.role === 'admin' || operator?.role === 'approver' || operator?.role === 'demo_evaluator';
   const activeNavMeta = NAV_ITEMS.find((n) => n.id === activeTab)!;
 
   return (
@@ -399,9 +458,11 @@ export default function App() {
               >
                 <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
                 <span className="hidden sm:inline">
-                  {operator.operatorName} ({operator.role})
+                  {operator.isDemo
+                    ? `${operator.operatorName} (Sandbox)`
+                    : `${operator.operatorName} (${operator.role})`}
                 </span>
-                <span className="sm:hidden">{operator.role}</span>
+                <span className="sm:hidden">{operator.isDemo ? 'Demo' : operator.role}</span>
               </button>
             ) : (
               <button
@@ -509,7 +570,13 @@ export default function App() {
               )}
 
               {activeTab === 'forecasting' && (
-                <ForecastingView overview={overview} onRefresh={() => void loadAll()} onNotify={notify} />
+                <ForecastingView
+                  overview={overview}
+                  operatorAuthorized={Boolean(canApprove)}
+                  onRequireAuth={openAuthModal}
+                  onRefresh={() => void loadAll()}
+                  onNotify={notify}
+                />
               )}
 
               {activeTab === 'expiry' && (
@@ -638,6 +705,33 @@ export default function App() {
                 First-run admin setup is locked until <code className="font-mono">ADMIN_SETUP_SECRET</code> (min 12 chars) is configured in server environment variables, or run the documented local demo setup script (<code className="font-mono">npm run seed:demo-users</code>).
               </div>
             )}
+
+            {/* Instant Backend-Authenticated Evaluator Sandbox Access */}
+            <div className="p-3.5 rounded-lg bg-teal-50/80 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800/80 space-y-2.5">
+              <div className="text-xs text-teal-950 dark:text-teal-100">
+                <div className="font-semibold">Hackathon Judge &amp; Evaluator Sandbox</div>
+                <p className="text-[11px] text-teal-800 dark:text-teal-300 mt-0.5">
+                  Launch a backend-authenticated, isolated session to run AI analysis, approve simulated transfers, test procurement, and run Digital Twin simulations—no admin password required.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleStartDemoAccess()}
+                disabled={demoStarting || authSubmitting}
+                className="w-full py-2 px-3.5 text-xs font-semibold rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white transition-colors cursor-pointer flex items-center justify-center gap-2"
+              >
+                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                {demoStarting ? 'Starting Evaluator Sandbox...' : 'Try Demo — Evaluator Access'}
+              </button>
+            </div>
+
+            <div className="relative flex items-center py-0.5">
+              <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+              <span className="px-2.5 text-[11px] text-slate-500 dark:text-slate-400">
+                or sign in with operator credentials
+              </span>
+              <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+            </div>
 
             {authError && (
               <div

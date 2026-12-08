@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -17,6 +17,8 @@ import { api, type OverviewPayload } from '../lib/api';
 
 interface ForecastingViewProps {
   overview: OverviewPayload;
+  operatorAuthorized?: boolean;
+  onRequireAuth?: () => void;
   onRefresh: () => void;
   onNotify: (msg: string, type?: 'info' | 'error') => void;
 }
@@ -28,7 +30,13 @@ const RISK_LABEL_CLASS: Record<RiskLevel, string> = {
   Low: 'text-emerald-600 dark:text-emerald-400 font-medium',
 };
 
-export function ForecastingView({ overview, onRefresh, onNotify }: ForecastingViewProps) {
+export function ForecastingView({
+  overview,
+  operatorAuthorized = true,
+  onRequireAuth,
+  onRefresh,
+  onNotify,
+}: ForecastingViewProps) {
   const [forecasts, setForecasts] = useState<ForecastResult[]>([]);
   const [selectedFacility, setSelectedFacility] = useState<string>('ALL');
   const [riskFilter, setRiskFilter] = useState<string>('AT_RISK');
@@ -43,19 +51,47 @@ export function ForecastingView({ overview, onRefresh, onNotify }: ForecastingVi
   const [highDays, setHighDays] = useState(overview.riskThresholds.highStockoutDays);
   const [medDays, setMedDays] = useState(overview.riskThresholds.mediumStockoutDays);
   const [showThresholds, setShowThresholds] = useState(false);
+  const savingThresholdsRef = useRef(false);
 
   useEffect(() => {
+    setCritDays(overview.riskThresholds.criticalStockoutDays);
+    setHighDays(overview.riskThresholds.highStockoutDays);
+    setMedDays(overview.riskThresholds.mediumStockoutDays);
+  }, [
+    overview.riskThresholds.criticalStockoutDays,
+    overview.riskThresholds.highStockoutDays,
+    overview.riskThresholds.mediumStockoutDays,
+  ]);
+
+  useEffect(() => {
+    let cancelled = false;
     void api
       .getForecasts({
         facilityId: selectedFacility === 'ALL' ? undefined : selectedFacility,
         includeProposed,
       })
       .then((res) => {
-        if (res.forecasts) setForecasts(res.forecasts);
+        if (!cancelled && res.forecasts) setForecasts(res.forecasts);
+      })
+      .catch(() => {
+        // Keep last valid forecast table on transient failure
       });
-  }, [selectedFacility, includeProposed, overview.referenceDate, overview.transferProposals.length]);
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    selectedFacility,
+    includeProposed,
+    overview.referenceDate,
+    overview.kpis.totalUsableInventory,
+    overview.kpis.approvedTransfers,
+    overview.riskThresholds.criticalStockoutDays,
+    overview.riskThresholds.highStockoutDays,
+    overview.riskThresholds.mediumStockoutDays,
+  ]);
 
   useEffect(() => {
+    let cancelled = false;
     void api
       .getForecasts({
         facilityId: activePair.facilityId,
@@ -63,10 +99,25 @@ export function ForecastingView({ overview, onRefresh, onNotify }: ForecastingVi
         includeProposed,
       })
       .then((res) => {
+        if (cancelled) return;
         if (res.detail) setDetail(res.detail);
         if (res.history90d) setHistory90d(res.history90d);
+      })
+      .catch(() => {
+        // Keep last valid detail view on transient failure
       });
-  }, [activePair, includeProposed, overview.transferProposals.length]);
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activePair,
+    includeProposed,
+    overview.kpis.totalUsableInventory,
+    overview.kpis.approvedTransfers,
+    overview.riskThresholds.criticalStockoutDays,
+    overview.riskThresholds.highStockoutDays,
+    overview.riskThresholds.mediumStockoutDays,
+  ]);
 
   const filtered = forecasts.filter((f) => {
     if (riskFilter === 'AT_RISK') return f.riskLevel !== 'Low' || f.shortage30d > 0;
@@ -75,6 +126,32 @@ export function ForecastingView({ overview, onRefresh, onNotify }: ForecastingVi
   });
 
   const handleSaveThresholds = async () => {
+    if (savingThresholdsRef.current) return;
+    if (!operatorAuthorized) {
+      onRequireAuth?.();
+      onNotify('Sign in as an authorized operator to update risk thresholds.', 'error');
+      return;
+    }
+    if (
+      !Number.isInteger(critDays) ||
+      !Number.isInteger(highDays) ||
+      !Number.isInteger(medDays) ||
+      critDays < 1 ||
+      critDays > 14 ||
+      highDays < 2 ||
+      highDays > 30 ||
+      medDays < 3 ||
+      medDays > 60 ||
+      !(critDays < highDays && highDays < medDays)
+    ) {
+      onNotify(
+        'Risk thresholds must be whole days with Critical < High < Medium (Critical 1–14, High 2–30, Medium 3–60).',
+        'error'
+      );
+      return;
+    }
+
+    savingThresholdsRef.current = true;
     try {
       await api.updateThresholds({
         criticalStockoutDays: critDays,
@@ -85,6 +162,8 @@ export function ForecastingView({ overview, onRefresh, onNotify }: ForecastingVi
       onRefresh();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to update thresholds', 'error');
+    } finally {
+      savingThresholdsRef.current = false;
     }
   };
 

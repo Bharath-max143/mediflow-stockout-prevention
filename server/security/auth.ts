@@ -18,6 +18,8 @@ export interface AuthenticatedOperator {
   username: string;
   operatorName: string;
   role: OperatorRole;
+  isDemo?: boolean;
+  demoSessionId?: string;
   jti: string;
   issuedAt: number;
   expiresAt: number;
@@ -40,7 +42,9 @@ const SESSION_SECRET =
     : crypto.randomBytes(32).toString('hex');
 
 const TOKEN_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
+const DEMO_TOKEN_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours for isolated evaluator sandboxes
 const SCRYPT_KEYLEN = 64;
+const DEMO_SESSION_ID_REGEX = /^DEMO-[A-F0-9]{16}$/;
 
 function sha256Buffer(value: string): Buffer {
   return crypto.createHash('sha256').update(value, 'utf8').digest();
@@ -288,18 +292,50 @@ export class OperatorAuthService {
     });
   }
 
-  private issueToken(identity: {
-    userId: string;
-    username: string;
-    operatorName: string;
-    role: OperatorRole;
-  }): { ok: true; token: string; session: AuthenticatedOperator } {
+  /**
+   * Issues a backend-authenticated, time-limited, sandbox-isolated evaluator token.
+   * Role is strictly hardcoded to "demo_evaluator" on the server and never exposes admin credentials.
+   */
+  public issueDemoSession(evaluatorName?: string): {
+    ok: true;
+    token: string;
+    session: AuthenticatedOperator;
+  } {
+    const demoSessionId = `DEMO-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+    const shortTag = demoSessionId.slice(-4);
+    const cleanName = sanitizeAuthText(evaluatorName ?? '');
+    const displayName = cleanName.length >= 2 ? cleanName.slice(0, 40) : `Evaluator Demo #${shortTag}`;
+
+    return this.issueToken(
+      {
+        userId: demoSessionId,
+        username: demoSessionId.toLowerCase(),
+        operatorName: displayName,
+        role: 'demo_evaluator',
+        isDemo: true,
+        demoSessionId,
+      },
+      DEMO_TOKEN_TTL_MS
+    );
+  }
+
+  private issueToken(
+    identity: {
+      userId: string;
+      username: string;
+      operatorName: string;
+      role: OperatorRole;
+      isDemo?: boolean;
+      demoSessionId?: string;
+    },
+    ttlMs = TOKEN_TTL_MS
+  ): { ok: true; token: string; session: AuthenticatedOperator } {
     const now = Date.now();
     const session: AuthenticatedOperator = {
       ...identity,
       jti: crypto.randomBytes(12).toString('hex'),
       issuedAt: now,
-      expiresAt: now + TOKEN_TTL_MS,
+      expiresAt: now + ttlMs,
     };
     const payload = Buffer.from(JSON.stringify(session), 'utf8').toString('base64url');
     const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
@@ -331,7 +367,14 @@ export class OperatorAuthService {
       ) {
         return null;
       }
-      if (!['admin', 'approver', 'analyst'].includes(parsed.role)) return null;
+      if (!['admin', 'approver', 'analyst', 'demo_evaluator'].includes(parsed.role)) return null;
+      if (parsed.role === 'demo_evaluator') {
+        if (parsed.isDemo !== true || typeof parsed.demoSessionId !== 'string' || !DEMO_SESSION_ID_REGEX.test(parsed.demoSessionId)) {
+          return null;
+        }
+      } else if (parsed.isDemo === true || parsed.demoSessionId !== undefined) {
+        return null;
+      }
       if (Date.now() > parsed.expiresAt) return null;
       if (this.revokedJtis.has(parsed.jti)) return null;
       return parsed;

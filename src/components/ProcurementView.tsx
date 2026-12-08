@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { CheckCircle2, Clock, XCircle } from 'lucide-react';
 import { api, formatInr, type OverviewPayload } from '../lib/api';
 
@@ -18,6 +18,7 @@ export function ProcurementView({
   onNotify,
 }: ProcurementViewProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
+  const busyRef = useRef(false);
 
   const facilityName = (id: string) =>
     overview.facilities.find((f) => f.id === id)?.name.replace(' (Sim)', '') ?? id;
@@ -29,10 +30,12 @@ export function ProcurementView({
     overview.suppliers.find((s) => s.id === id)?.name.replace(' (Sim)', '') ?? id;
 
   const runAction = async (id: string, fn: () => Promise<unknown>, successMsg: string) => {
+    if (busyRef.current) return;
     if (!operatorAuthorized) {
       onRequireAuth();
       return;
     }
+    busyRef.current = true;
     setBusyId(id);
     try {
       await fn();
@@ -41,6 +44,7 @@ export function ProcurementView({
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Action failed', 'error');
     } finally {
+      busyRef.current = false;
       setBusyId(null);
     }
   };

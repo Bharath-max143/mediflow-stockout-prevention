@@ -23,8 +23,25 @@ export function ExpiryView({ overview, onNavigate }: ExpiryViewProps) {
   const [search, setSearch] = useState('');
 
   useEffect(() => {
-    void api.getExpiry({ maxDays: windowDays }).then((res) => setBatches(res.batches));
-  }, [windowDays, overview.referenceDate, overview.transferProposals.length]);
+    let cancelled = false;
+    void api
+      .getExpiry({ maxDays: windowDays })
+      .then((res) => {
+        if (!cancelled) setBatches(res.batches);
+      })
+      .catch(() => {
+        // Preserve last valid batch list on transient network failure
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    windowDays,
+    overview.referenceDate,
+    overview.kpis.totalUsableInventory,
+    overview.kpis.approvedTransfers,
+    overview.transferProposals.length,
+  ]);
 
   const filtered = batches.filter((b) => {
     if (!search.trim()) return true;

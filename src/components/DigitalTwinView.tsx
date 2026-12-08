@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -31,16 +31,32 @@ export function DigitalTwinView({ overview }: DigitalTwinViewProps) {
   const [params, setParams] = useState<DigitalTwinParams>(DEFAULT_PARAMS);
   const [result, setResult] = useState<DigitalTwinResult | null>(null);
   const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const loadingRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const runSim = async (p: DigitalTwinParams) => {
+    if (loadingRef.current) return;
+    loadingRef.current = true;
     setLoading(true);
+    setErrorMsg(null);
     try {
       const res = await api.simulateDigitalTwin(p);
-      setResult(res);
-    } catch {
-      // Preserve last valid simulation state on transient network failure
+      if (mountedRef.current) setResult(res);
+    } catch (err) {
+      if (mountedRef.current) {
+        setErrorMsg(err instanceof Error ? err.message : 'Digital Twin simulation failed. Please try again.');
+      }
     } finally {
-      setLoading(false);
+      loadingRef.current = false;
+      if (mountedRef.current) setLoading(false);
     }
   };
 
@@ -81,6 +97,7 @@ export function DigitalTwinView({ overview }: DigitalTwinViewProps) {
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <button
+            disabled={loading}
             onClick={() => {
               const base: DigitalTwinParams = {
                 demandMultiplierPct: 100,
@@ -95,7 +112,7 @@ export function DigitalTwinView({ overview }: DigitalTwinViewProps) {
               setParams(base);
               void runSim(base);
             }}
-            className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer"
+            className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Reset Baseline
@@ -110,6 +127,15 @@ export function DigitalTwinView({ overview }: DigitalTwinViewProps) {
           </button>
         </div>
       </div>
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300"
+        >
+          {errorMsg}
+        </div>
+      )}
 
       {/* Scenario Parameters */}
       <div className="p-5 rounded-xl bg-white dark:bg-[#111B2E] border border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 text-xs">

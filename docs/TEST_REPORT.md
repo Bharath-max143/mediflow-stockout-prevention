@@ -13,8 +13,10 @@ This report records the **exact, unmodified results** of automated and live veri
 | **3** | **Real Gemini-Powered Supervisor Workflow & Assistant Failover** | **PASS** | Live `POST /api/agents/run` (`WF-MXEC81IO`, scoped to `FAC-08`) completed with `status: "completed"`, `mode: "gemini"`, `modelName: "gemini-3.5-flash"` (`74,240 ms`). Gemini 3.5 Flash dynamically invoked 3 live inspection tools (`get_facility_inventory`, `predict_stockout`, `detect_expiring_batches`), produced a Zod-validated `supervisorPlan`, executed safety validation, generated 11 procurement proposals, and synthesized a grounded JSON Decision Intelligence brief. Live `POST /api/assistant/chat` additionally verified automatic failover to **`gemini-3.5-flash-lite`** with live `predict_stockout` function calling (`mode: "gemini"`, `modelName: "gemini-3.5-flash-lite"`). |
 | **4** | **Rate-Limit Retry Policy & Honest Fallback Reporting** | **PASS** | Exhausted daily quotas (`GenerateRequestsPerDay` / `PerDay` / `retryDelay > 60s`) fail fast with **0 retries** and enter per-model cooldown; temporary per-minute `429` / `503` / `500` errors retry with bounded exponential backoff (`<= 5s`). `getConnectionStatus()` enforces `connected === true` **only** when `mode === 'gemini'` and `apiKeyConfigured === true`; algorithm fallback never reports connected. Verified in both unit tests and live calls. |
 | **5** | **Public Inventory, Forecast, CSV Export & Simulation Endpoint Review** | **PASS** | `GET /api/data/export-csv` and `GET /api/metrics/cache` require operator RBAC auth + rate limits; `POST /api/digital-twin/simulate` uses `simulationRateLimiter` (30/5m); intentionally public synthetic read-only GET routes carry `readRateLimiter` (180/5m) + `X-MediFlow-Data-Scope: synthetic-demo-read-only` headers. Full matrix documented in `docs/API.md`. |
-| **6** | **Complete Test Suite, Coverage, Lint, Type Check, Secret Scan & Build** | **PASS** | `npm run secret-scan` (0 findings), `npm run lint` (`tsc --noEmit`, `strict: true`, 0 errors), `npm run lint:eslint` (0 errors, 0 warnings), `npm run test:coverage` (**6/6 files, 39/39 tests passed**, **96.80% stmts / 99.12% lines** on `server/engines/*`, **85.44% stmts / 87.22% lines** overall), and `npm run build` all passed. |
+| **6** | **Complete Test Suite, Coverage, Lint, Type Check, Secret Scan & Build** | **PASS** | `npm run secret-scan` (0 findings), `npm run lint` (`tsc --noEmit`, `strict: true`, 0 errors), `npm run lint:eslint` (0 errors, 0 warnings), `npm run test:coverage` (**8/8 files, 50/50 tests passed**, **97.26% stmts / 99.12% lines** on `server/engines/*`, **89.28% stmts / 93.17% lines** on `server/security/*`, **86.85% stmts / 88.50% lines** overall), and `npm run build` all passed. |
 | **7** | **Crisis Prevention Mode Replay, Reset & Metric Consistency** | **PASS** | Added `POST /api/crisis-scenario/reset` (RBAC + `X-Human-Approval-Confirmed`) restoring exact original Shamshabad (`20` pens), Banjara Hills (`50` expiring + `100` standard = `150` pens), and confirmed Day-10 PO (`60` pens). Separated pre-intervention baseline vs intervention simulations, resolved unmet-demand (`5d → 0d`) vs zero-ending-inventory (`6d → 1d`) metrics dynamically, and verified duplicate-transfer prevention across repeated runs in `tests/crisis-prevention-replay.test.ts`. |
+| **8** | **Published Evaluator Demo Access, Session Isolation & Layered Gemini Rate Limits** | **PASS** | Added visible **"Try Demo — Evaluator Access"** button backed by `POST /api/auth/demo-session` (`role: 'demo_evaluator'`, signed 2h Bearer token, zero admin credentials exposed). Verified per-session in-memory sandbox isolation (separate inventory, transfers, procurement, workflow runs, and Digital Twin), strict `403` denial on admin-only routes (`/api/auth/users`, `/api/data/reset`), preserved `X-Human-Approval-Confirmed` + Safety Validation guardrails, and layered per-session + per-IP + global Gemini rate limits (`429`) in `tests/evaluator-demo-access.test.ts`. |
+| **9** | **Final Production-Readiness Stress, Edge-Case & Cloud Run Audit** | **PASS** | Verified 10 consecutive AI conversations with `>3,500`-char assistant history turns under calibrated defaults (`20/5m` session, `40/5m` demo IP, `120/5m` global), 4 concurrent evaluator sandboxes under distinct `X-Forwarded-For` IPs (`trust proxy`) with zero negative stock, duplicate transfer idempotency, expired/revoked token `401` handling, Gemini `500`/`503`/`429`/`404`/network failover, extreme Digital Twin stress without live mutation, exact cross-module KPI agreement, `dist/assets/*.js` zero-secret bundle scan, and live `NODE_ENV=production node dist/server.mjs` smoke test (`/api/health`, `/`, `/assets/*`, JSON `404`, graceful `SIGTERM` exit `0`). |
 
 ---
 
@@ -34,7 +36,7 @@ This report records the **exact, unmodified results** of automated and live veri
 
 ---
 
-## 3. Automated Test Suite Breakdown (`39/39 Passed`)
+## 3. Automated Test Suite Breakdown (`50/50 Passed`)
 
 | Test File | Suite Focus | Tests Passed |
 | :--- | :--- | :---: |
@@ -43,7 +45,9 @@ This report records the **exact, unmodified results** of automated and live veri
 | `tests/tools-and-agents.test.ts` | Execution and strict input validation across all **22 registered agent tools**, verified `gemini-3.5-flash` / `gemini-3.5-flash-lite` defaults & `GEMINI_MODEL` override, dual capability smoke test rejecting partial-capability models, daily-quota `429` fail-fast (0 retries) + `404` failover to `gemini-3.5-flash`, temporary per-minute `429` retry recovery, dynamic Supervisor delegation + Safety Validation guardrail enforcement, clinical diagnosis refusal, and strict honest `algorithm_fallback` status reporting | **9 / 9** |
 | `tests/e2e-five-pillars.test.ts` | Full HTTP end-to-end Supertest flows across **all 5 mandatory Problem Statement pillars** plus RBAC `401`/`403`, removed `/api/auth/operator-session` (`404`), protected `GET /api/data/export-csv` & `GET /api/metrics/cache`, public synthetic `X-MediFlow-Data-Scope` headers, Zod `400` validation, and sliding-window rate limiting (`429` + `Retry-After`) | **6 / 6** |
 | `tests/crisis-prevention-replay.test.ts` | RBAC & `X-Human-Approval-Confirmed` enforcement on `POST /api/crisis-scenario/reset`, exact restoration of Shamshabad (`20` pens), Banjara Hills (`50` expiring + `100` standard = `150` pens) & Day-10 PO (`60` pens) after mutation/delay, repeated AI Crisis Analysis without duplicating transfers across Proposed/Approved/Completed states, separated baseline vs intervention day-by-day curves post-completion, and exact unmet-demand (`5d → 0d`) vs zero-ending-inventory (`6d → 1d`) consistency | **2 / 2** |
-| `tests/accessibility.test.tsx` | Automated `axe-core` WCAG 2.1 AA audits on `DecisionAssistantView`, `DigitalTwinView`, and `DataAuditView` — **0 critical or serious accessibility violations** | **3 / 3** |
+| `tests/evaluator-demo-access.test.ts` | Backend-authenticated `POST /api/auth/demo-session` (`demo_evaluator` role, strict Zod anti-escalation, token tamper rejection, `403` on admin routes), full per-session sandbox isolation across concurrent evaluators & primary dataset, sandbox disposal on logout, preserved `X-Human-Approval-Confirmed` + Safety Validation guardrails, and layered per-session + per-IP + global Gemini rate limits (`429`) | **3 / 3** |
+| `tests/production-readiness-audit.test.ts` | 10 consecutive multi-turn AI conversations with `>3,500`-char replies under default limits, 4 concurrent evaluator sandboxes under distinct `X-Forwarded-For` IPs with zero negative stock, duplicate transfer approval/completion guards, expired/revoked/malformed `401` handling, Gemini `500`/`503`/`429`/`404`/network failover + honest fallback, extreme Digital Twin stress + input boundary `400` validation, Cloud Run `/api/health` + defensive headers + JSON `404`, and exact cross-module KPI consistency | **6 / 6** |
+| `tests/accessibility.test.tsx` | Automated `axe-core` WCAG 2.1 AA audits on `DecisionAssistantView`, `DigitalTwinView`, and `DataAuditView` (**0 critical/serious violations**) plus UI regression tests for `DecisionAssistantView` long-reply compaction/deduplication and `DigitalTwinView` accessible `role="alert"` error reporting | **5 / 5** |
 
 ---
 
@@ -51,22 +55,22 @@ This report records the **exact, unmodified results** of automated and live veri
 
 | File / Module | % Stmts | % Branch | % Funcs | % Lines |
 | :--- | :---: | :---: | :---: | :---: |
-| **`server/engines` (All Critical Engines)** | **96.80%** | **87.54%** | **100.00%** | **99.12%** |
+| **`server/engines` (All Critical Engines)** | **97.26%** | **88.73%** | **100.00%** | **99.12%** |
 | `server/engines/cache.ts` | 100.00% | 91.66% | 100.00% | 100.00% |
 | `server/engines/expiry.ts` | 98.63% | 94.02% | 100.00% | 100.00% |
 | `server/engines/forecasting.ts` | 97.65% | 92.39% | 100.00% | 98.93% |
-| `server/engines/redistribution.ts` | 93.70% | 84.27% | 100.00% | 100.00% |
-| `server/engines/simulation.ts` | 100.00% | 77.04% | 100.00% | 100.00% |
+| `server/engines/redistribution.ts` | 95.80% | 88.05% | 100.00% | 100.00% |
+| `server/engines/simulation.ts` | 100.00% | 78.68% | 100.00% | 100.00% |
 | `server/engines/validation.ts` | 93.25% | 86.20% | 100.00% | 96.10% |
-| **`server/tools.ts` (22 Executable Tools)** | **91.41%** | **70.73%** | **100.00%** | **94.57%** |
-| **`server/security` (Auth, Schemas, Rate Limit)** | **87.76%** | **69.69%** | **93.93%** | **92.89%** |
-| `server/security/auth.ts` | 83.08% | 74.75% | 90.90% | 89.83% |
-| `server/security/rateLimiter.ts` | 100.00% | 48.14% | 100.00% | 100.00% |
+| **`server/tools.ts` (22 Executable Tools)** | **92.16%** | **72.35%** | **100.00%** | **95.02%** |
+| **`server/security` (Auth, Schemas, Rate Limit)** | **89.28%** | **74.44%** | **95.45%** | **93.17%** |
+| `server/security/auth.ts` | 83.78% | 77.31% | 91.30% | 89.23% |
+| `server/security/rateLimiter.ts` | 100.00% | 67.79% | 100.00% | 100.00% |
 | `server/security/schemas.ts` | 100.00% | 100.00% | 100.00% | 100.00% |
-| `server/store.ts` | 83.68% | 66.79% | 95.23% | 86.57% |
-| `server/geminiAgents.ts` | 79.06% | 61.70% | 87.50% | 79.78% |
-| `server/app.ts` | 74.09% | 56.57% | 78.82% | 74.78% |
-| **All Tracked Backend Files Combined** | **85.44%** | **70.95%** | **92.50%** | **87.22%** |
+| `server/store.ts` | 82.15% | 67.23% | 92.85% | 84.80% |
+| `server/geminiAgents.ts` | 80.70% | 63.13% | 90.54% | 81.49% |
+| `server/app.ts` | 81.71% | 65.54% | 84.78% | 82.84% |
+| **All Tracked Backend Files Combined** | **86.85%** | **73.11%** | **93.67%** | **88.50%** |
 
 ---
 

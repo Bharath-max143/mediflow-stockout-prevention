@@ -30,6 +30,8 @@ export interface OperatorSessionInfo {
   username: string;
   operatorName: string;
   role: OperatorRole;
+  isDemo?: boolean;
+  demoSessionId?: string;
 }
 
 export interface PublicOperatorUser {
@@ -43,6 +45,11 @@ export interface PublicOperatorUser {
 // Human operator session token kept strictly in JS memory (never localStorage/sessionStorage)
 let inMemoryOperatorToken: string | null = null;
 let inMemoryOperatorInfo: OperatorSessionInfo | null = null;
+let onUnauthorizedHandler: ((reason: string) => void) | null = null;
+
+export function registerUnauthorizedHandler(handler: ((reason: string) => void) | null): void {
+  onUnauthorizedHandler = handler;
+}
 
 export function getOperatorSession(): OperatorSessionInfo | null {
   return inMemoryOperatorInfo;
@@ -101,6 +108,27 @@ export async function bootstrapAdminAccount(params: {
   return inMemoryOperatorInfo;
 }
 
+export async function startDemoEvaluatorSession(evaluatorName?: string): Promise<OperatorSessionInfo> {
+  const payload = evaluatorName && evaluatorName.trim().length >= 2 ? { evaluatorName: evaluatorName.trim() } : {};
+  const res = await fetch('/api/auth/demo-session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Failed to start evaluator demo session');
+  inMemoryOperatorToken = data.token;
+  inMemoryOperatorInfo = {
+    userId: data.session.userId,
+    username: data.session.username,
+    operatorName: data.session.operatorName,
+    role: data.session.role,
+    isDemo: Boolean(data.session.isDemo),
+    demoSessionId: data.session.demoSessionId,
+  };
+  return inMemoryOperatorInfo;
+}
+
 export async function logoutOperator(): Promise<void> {
   const token = inMemoryOperatorToken;
   clearOperatorSession();
@@ -124,11 +152,10 @@ async function apiFetch<T>(
   if (!headers.has('Content-Type') && fetchOpts.body && typeof fetchOpts.body === 'string') {
     headers.set('Content-Type', 'application/json');
   }
-  if (requireAuth || requireHumanConfirm) {
-    if (!inMemoryOperatorToken) {
-      throw new Error('Operator sign-in required. Please sign in from the top bar to continue.');
-    }
+  if (inMemoryOperatorToken) {
     headers.set('Authorization', `Bearer ${inMemoryOperatorToken}`);
+  } else if (requireAuth || requireHumanConfirm) {
+    throw new Error('Operator sign-in required. Please sign in from the top bar to continue.');
   }
   if (requireHumanConfirm) {
     headers.set('X-Human-Approval-Confirmed', 'true');
@@ -144,6 +171,10 @@ async function apiFetch<T>(
   }
   if (!res.ok) {
     const errMsg = (json as { error?: string })?.error || `Request failed (${res.status})`;
+    if (res.status === 401 && inMemoryOperatorToken) {
+      clearOperatorSession();
+      onUnauthorizedHandler?.(errMsg);
+    }
     throw new Error(errMsg);
   }
   return json as T;

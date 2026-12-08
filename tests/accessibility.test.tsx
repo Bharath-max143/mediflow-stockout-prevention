@@ -6,7 +6,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DecisionAssistantView } from '../src/components/DecisionAssistantView.tsx';
 import { DigitalTwinView } from '../src/components/DigitalTwinView.tsx';
 import { DataAuditView } from '../src/components/DataAuditView.tsx';
-import type { OverviewPayload } from '../src/lib/api.ts';
+import { api, type OverviewPayload } from '../src/lib/api.ts';
 
 // Polyfill ResizeObserver for Recharts inside jsdom
 beforeAll(() => {
@@ -228,5 +228,83 @@ describe('Automated WCAG 2.1 AA Accessibility Verification (axe-core)', () => {
     );
     const blocking = results.violations.filter((v) => v.impact === 'critical' || v.impact === 'serious');
     expect(blocking, JSON.stringify(blocking, null, 2)).toHaveLength(0);
+  });
+
+  it('DecisionAssistantView compacts >3,000-char assistant responses in follow-up history without duplicating current question', async () => {
+    const capturedCalls: Array<{
+      question: string;
+      history: Array<{ role: 'user' | 'assistant'; content: string }>;
+    }> = [];
+    const hugeReply = 'A'.repeat(3200);
+    vi.spyOn(api, 'chatAssistant').mockImplementation(async (question, history) => {
+      capturedCalls.push({ question, history });
+      return {
+        reply: hugeReply,
+        mode: 'algorithm_fallback',
+        modelName: 'gemini-3.5-flash',
+        latencyMs: 12,
+        toolsUsed: [],
+        supportingEvidence: [],
+      };
+    });
+
+    const container = document.createElement('main');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        React.createElement(DecisionAssistantView, {
+          operatorAuthenticated: true,
+          onRequireAuth: () => {},
+        })
+      );
+    });
+
+    const buttons = Array.from(container.querySelectorAll('button'));
+    const sample1 = buttons.find((b) => b.textContent?.includes('Which hospital is most likely'))!;
+    const sample2 = buttons.find((b) => b.textContent?.includes('Which medicines are likely to expire'))!;
+
+    await act(async () => {
+      sample1.click();
+    });
+    await act(async () => {
+      sample2.click();
+    });
+
+    expect(capturedCalls).toHaveLength(2);
+    // Turn 1 sends empty history (welcome turn excluded, current question NOT duplicated in history)
+    expect(capturedCalls[0].history).toHaveLength(0);
+    // Turn 2 sends prior turn compacted cleanly <= 1,800 chars (never overflows 2,000-char boundary)
+    expect(capturedCalls[1].history).toHaveLength(2);
+    expect(capturedCalls[1].history[1].content.length).toBeLessThanOrEqual(1800);
+    expect(capturedCalls[1].history[1].content).toContain('[truncated]');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('DigitalTwinView surfaces a visible role="alert" banner when simulation fails', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ error: 'Rate limit exceeded' }), {
+        status: 429,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+
+    const container = document.createElement('main');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(React.createElement(DigitalTwinView, { overview: MOCK_OVERVIEW }));
+    });
+
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert).not.toBeNull();
+    expect(alert?.textContent).toContain('Rate limit exceeded');
+
+    await act(async () => {
+      root.unmount();
+    });
   });
 });

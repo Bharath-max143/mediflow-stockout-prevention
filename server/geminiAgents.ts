@@ -16,7 +16,7 @@ import {
   validateTransferProposal,
 } from './engines.ts';
 import { SupervisorExecutionPlanSchema } from './security/schemas.ts';
-import { store } from './store.ts';
+import { getActiveSessionKey, store } from './store.ts';
 import { ALL_TOOL_DECLARATIONS, ASSISTANT_TOOL_DECLARATIONS, executeTool } from './tools.ts';
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash';
@@ -162,13 +162,18 @@ export function isTemporaryRateLimitOrTransientError(msg: string): boolean {
   if (isDailyQuotaExhaustedError(msg)) return false;
   return (
     msg.includes('429') ||
-    msg.includes('503') ||
     msg.includes('500') ||
+    msg.includes('502') ||
+    msg.includes('503') ||
+    msg.includes('504') ||
+    msg.includes('INTERNAL') ||
     msg.includes('RESOURCE_EXHAUSTED') ||
     msg.includes('UNAVAILABLE') ||
     msg.includes('timed out') ||
     msg.includes('ECONNRESET') ||
-    msg.includes('ETIMEDOUT')
+    msg.includes('ECONNREFUSED') ||
+    msg.includes('ETIMEDOUT') ||
+    /fetch failed|network error/i.test(msg)
   );
 }
 
@@ -182,7 +187,11 @@ export function isModelFailoverError(msg: string): boolean {
     msg.includes('RESOURCE_EXHAUSTED') ||
     msg.includes('404') ||
     msg.includes('NOT_FOUND') ||
+    msg.includes('500') ||
+    msg.includes('502') ||
     msg.includes('503') ||
+    msg.includes('504') ||
+    msg.includes('INTERNAL') ||
     msg.includes('UNAVAILABLE') ||
     msg.includes('timed out')
   );
@@ -303,12 +312,32 @@ const connectionState: GeminiConnectionStatus = {
   activeWorkflowStatus: 'idle',
 };
 
-let activeRun: AgentWorkflowRun | null = null;
-let abortRequested = false;
+interface SessionWorkflowState {
+  activeRun: AgentWorkflowRun | null;
+  abortRequested: boolean;
+}
+
+const sessionWorkflowStates = new Map<string, SessionWorkflowState>();
+
+function getSessionWorkflowState(sessionKey = getActiveSessionKey()): SessionWorkflowState {
+  let state = sessionWorkflowStates.get(sessionKey);
+  if (!state) {
+    state = { activeRun: null, abortRequested: false };
+    sessionWorkflowStates.set(sessionKey, state);
+  }
+  return state;
+}
+
+export function disposeSessionWorkflowState(sessionKey: string): void {
+  const state = sessionWorkflowStates.get(sessionKey);
+  if (state) {
+    state.abortRequested = true;
+    sessionWorkflowStates.delete(sessionKey);
+  }
+}
 
 export function resetWorkflowStateForTests(): void {
-  activeRun = null;
-  abortRequested = false;
+  sessionWorkflowStates.clear();
   activeVerifiedModel = null;
   activeVerifiedForPrimary = null;
   modelCooldownUntil.clear();
@@ -328,27 +357,33 @@ export function resetWorkflowStateForTests(): void {
 export function getConnectionStatus(): GeminiConnectionStatus {
   const keyReady = testClientFactory ? Boolean(testClientFactory()) : isApiKeyConfigured();
   const isLiveGemini = Boolean(keyReady && connectionState.connected && connectionState.mode === 'gemini');
+  const currentActiveRun = getSessionWorkflowState().activeRun;
   return {
     ...connectionState,
     connected: isLiveGemini,
     mode: isLiveGemini ? 'gemini' : 'algorithm_fallback',
     modelName: isLiveGemini ? connectionState.modelName : getConfiguredGeminiModel(),
     apiKeyConfigured: keyReady,
-    activeWorkflowStatus: activeRun?.status ?? connectionState.activeWorkflowStatus,
+    activeWorkflowStatus:
+      currentActiveRun?.status ??
+      (getActiveSessionKey() === 'primary' ? connectionState.activeWorkflowStatus : 'idle'),
   };
 }
 
 export function getActiveWorkflowRun(): AgentWorkflowRun | null {
-  return activeRun;
+  return getSessionWorkflowState().activeRun;
 }
 
 export function requestStopWorkflow(): boolean {
-  if (activeRun && activeRun.status === 'running') {
-    abortRequested = true;
-    activeRun.status = 'stopped';
-    activeRun.completedAt = new Date().toISOString();
-    activeRun.totalDurationMs = Date.now() - new Date(activeRun.startedAt).getTime();
-    connectionState.activeWorkflowStatus = 'stopped';
+  const state = getSessionWorkflowState();
+  if (state.activeRun && state.activeRun.status === 'running') {
+    state.abortRequested = true;
+    state.activeRun.status = 'stopped';
+    state.activeRun.completedAt = new Date().toISOString();
+    state.activeRun.totalDurationMs = Date.now() - new Date(state.activeRun.startedAt).getTime();
+    if (getActiveSessionKey() === 'primary') {
+      connectionState.activeWorkflowStatus = 'stopped';
+    }
     return true;
   }
   return false;
@@ -759,11 +794,13 @@ export interface RunWorkflowOptions {
 }
 
 export async function runAutonomousWorkflow(options: RunWorkflowOptions = {}): Promise<AgentWorkflowRun> {
-  if (activeRun && activeRun.status === 'running') {
-    return activeRun;
+  const sessionKey = getActiveSessionKey();
+  const workflowState = getSessionWorkflowState(sessionKey);
+  if (workflowState.activeRun && workflowState.activeRun.status === 'running') {
+    return workflowState.activeRun;
   }
 
-  abortRequested = false;
+  workflowState.abortRequested = false;
   const startedAt = new Date().toISOString();
   const startMs = Date.now();
   const runId = `WF-${Date.now().toString(36).toUpperCase()}`;
@@ -801,11 +838,13 @@ export async function runAutonomousWorkflow(options: RunWorkflowOptions = {}): P
     rejectedAlternatives: [],
   };
 
-  activeRun = run;
-  connectionState.activeWorkflowStatus = 'running';
+  workflowState.activeRun = run;
+  if (sessionKey === 'primary') {
+    connectionState.activeWorkflowStatus = 'running';
+  }
 
   const checkAbort = () => {
-    if (abortRequested) {
+    if (workflowState.abortRequested) {
       throw new Error('WORKFLOW_STOPPED_BY_USER');
     }
   };
@@ -1537,7 +1576,9 @@ Simulated Impact: ${JSON.stringify(impact)}`,
     run.completedAt = new Date().toISOString();
     run.totalDurationMs = Date.now() - startMs;
     run.agentStates.supervisor.status = 'completed';
-    connectionState.activeWorkflowStatus = 'completed';
+    if (sessionKey === 'primary') {
+      connectionState.activeWorkflowStatus = 'completed';
+    }
 
     ds.workflowRuns.unshift(run);
     if (ds.workflowRuns.length > 25) ds.workflowRuns = ds.workflowRuns.slice(0, 25);
@@ -1558,7 +1599,9 @@ Simulated Impact: ${JSON.stringify(impact)}`,
     run.executiveSummary = isStopped
       ? 'Autonomous workflow was stopped by the operator before completion.'
       : `Workflow encountered an error: ${err instanceof Error ? err.message : String(err)}`;
-    connectionState.activeWorkflowStatus = run.status;
+    if (sessionKey === 'primary') {
+      connectionState.activeWorkflowStatus = run.status;
+    }
     store.getDataset().workflowRuns.unshift(run);
     store.persist(false);
     return run;
@@ -1653,10 +1696,20 @@ Strict operational rules:
       const supportingEvidence: unknown[] = [];
 
       try {
+        // Bound history to recent turns, cap per-turn prompt size to 2000 chars,
+        // and strip trailing duplicate if caller already echoed cleanQuestion in history.
+        const priorTurns = history.slice(-8);
+        const dedupedTurns =
+          priorTurns.length > 0 &&
+          priorTurns[priorTurns.length - 1].role === 'user' &&
+          priorTurns[priorTurns.length - 1].content.trim() === cleanQuestion
+            ? priorTurns.slice(0, -1)
+            : priorTurns;
+
         const contents: Content[] = [
-          ...history.slice(-6).map((h) => ({
+          ...dedupedTurns.slice(-6).map((h) => ({
             role: h.role === 'user' ? ('user' as const) : ('model' as const),
-            parts: [{ text: h.content.slice(0, 1200) }],
+            parts: [{ text: h.content.length > 2000 ? `${h.content.slice(0, 1980)}… [truncated]` : h.content }],
           })),
           {
             role: 'user',

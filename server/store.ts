@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
@@ -947,5 +948,134 @@ export class MediFlowStore {
   }
 }
 
-export const store = new MediFlowStore();
+export const primaryStore = new MediFlowStore();
+
+interface SessionStoreContext {
+  sessionKey: string;
+  store: MediFlowStore;
+}
+
+interface ManagedDemoSession {
+  store: MediFlowStore;
+  createdAt: number;
+  lastAccessedAt: number;
+}
+
+const MAX_CONCURRENT_DEMO_SESSIONS = 50;
+const DEMO_SESSION_IDLE_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+
+const sessionContextStorage = new AsyncLocalStorage<SessionStoreContext>();
+const demoSessionStores = new Map<string, ManagedDemoSession>();
+let sharedAutoAnalysisHandler: ((reasons: string[]) => boolean | Promise<boolean>) | null = null;
+
+function pruneExpiredDemoSessions(now = Date.now()): void {
+  for (const [sessionId, entry] of demoSessionStores.entries()) {
+    if (now - entry.lastAccessedAt > DEMO_SESSION_IDLE_TTL_MS) {
+      entry.store.clearAutoAnalysisTimers();
+      demoSessionStores.delete(sessionId);
+    }
+  }
+}
+
+export function getOrCreateDemoStore(demoSessionId: string): MediFlowStore {
+  const now = Date.now();
+  pruneExpiredDemoSessions(now);
+
+  const existing = demoSessionStores.get(demoSessionId);
+  if (existing) {
+    existing.lastAccessedAt = now;
+    return existing.store;
+  }
+
+  // Enforce bounded memory by evicting the least-recently-used demo sandbox when at capacity
+  if (demoSessionStores.size >= MAX_CONCURRENT_DEMO_SESSIONS) {
+    let oldestKey: string | null = null;
+    let oldestAccess = Number.POSITIVE_INFINITY;
+    for (const [key, entry] of demoSessionStores.entries()) {
+      if (entry.lastAccessedAt < oldestAccess) {
+        oldestAccess = entry.lastAccessedAt;
+        oldestKey = key;
+      }
+    }
+    if (oldestKey) {
+      demoSessionStores.get(oldestKey)?.store.clearAutoAnalysisTimers();
+      demoSessionStores.delete(oldestKey);
+    }
+  }
+
+  // Isolated in-memory store: never reads or writes primary data/mediflow-state.json
+  const sandboxStore = new MediFlowStore({ persistEnabled: false });
+  if (sharedAutoAnalysisHandler) {
+    const handler = sharedAutoAnalysisHandler;
+    sandboxStore.registerAutoAnalysisHandler((reasons) =>
+      runWithDemoSession(demoSessionId, () => handler(reasons))
+    );
+  }
+  demoSessionStores.set(demoSessionId, {
+    store: sandboxStore,
+    createdAt: now,
+    lastAccessedAt: now,
+  });
+  return sandboxStore;
+}
+
+export function runWithDemoSession<T>(demoSessionId: string, fn: () => T): T {
+  const demoStore = getOrCreateDemoStore(demoSessionId);
+  return sessionContextStorage.run({ sessionKey: demoSessionId, store: demoStore }, fn);
+}
+
+export function getActiveSessionKey(): string {
+  return sessionContextStorage.getStore()?.sessionKey ?? 'primary';
+}
+
+export function getActiveStore(): MediFlowStore {
+  return sessionContextStorage.getStore()?.store ?? primaryStore;
+}
+
+export function disposeDemoSession(demoSessionId: string): boolean {
+  const entry = demoSessionStores.get(demoSessionId);
+  if (!entry) return false;
+  entry.store.clearAutoAnalysisTimers();
+  demoSessionStores.delete(demoSessionId);
+  return true;
+}
+
+export function clearAllDemoSessions(): void {
+  for (const entry of demoSessionStores.values()) {
+    entry.store.clearAutoAnalysisTimers();
+  }
+  demoSessionStores.clear();
+}
+
+export function getActiveDemoSessionCount(): number {
+  pruneExpiredDemoSessions();
+  return demoSessionStores.size;
+}
+
+// Transparent session-aware Proxy: routes all store calls to the caller's isolated sandbox when
+// inside a demo_evaluator session context, or to primaryStore for regular operators & read-only views.
+export const store: MediFlowStore = new Proxy(primaryStore, {
+  get(_target, prop) {
+    if (prop === 'registerAutoAnalysisHandler') {
+      return (cb: (reasons: string[]) => boolean | Promise<boolean>) => {
+        const active = getActiveStore();
+        if (active === primaryStore) {
+          sharedAutoAnalysisHandler = cb;
+          primaryStore.registerAutoAnalysisHandler(cb);
+          for (const [demoId, entry] of demoSessionStores.entries()) {
+            entry.store.registerAutoAnalysisHandler((reasons) =>
+              runWithDemoSession(demoId, () => cb(reasons))
+            );
+          }
+          return;
+        }
+        active.registerAutoAnalysisHandler(cb);
+      };
+    }
+    const active = getActiveStore();
+    const value = Reflect.get(active, prop, active);
+    return typeof value === 'function' ? value.bind(active) : value;
+  },
+});
+
 export { getRoute };

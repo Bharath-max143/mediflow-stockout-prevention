@@ -48,6 +48,8 @@ export function CrisisPreventionView({
     durationMs?: number;
   }>({ state: 'idle', message: '' });
   const mountedRef = useRef(true);
+  const busyRef = useRef(false);
+  const skipNextRefreshEffectRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -69,6 +71,10 @@ export function CrisisPreventionView({
   };
 
   useEffect(() => {
+    if (skipNextRefreshEffectRef.current) {
+      skipNextRefreshEffectRef.current = false;
+      return;
+    }
     void loadScenario();
   }, [refreshKey]);
 
@@ -120,11 +126,13 @@ export function CrisisPreventionView({
   });
 
   const handleResetScenario = async () => {
+    if (busyRef.current) return;
     if (!operatorAuthorized) {
       onRequireAuth();
       onNotify('Sign in as an Admin or Approver to reset the demo scenario.', 'error');
       return;
     }
+    busyRef.current = true;
     setBusyAction('reset');
     try {
       const res = await api.resetCrisisScenario();
@@ -133,21 +141,25 @@ export function CrisisPreventionView({
         message: '',
       });
       await loadScenario();
+      skipNextRefreshEffectRef.current = true;
       onRefresh();
       onNotify(res.message);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Scenario reset failed', 'error');
     } finally {
+      busyRef.current = false;
       if (mountedRef.current) setBusyAction('none');
     }
   };
 
   const handleRunCrisisAgents = async () => {
+    if (busyRef.current) return;
     if (!signedIn) {
       onRequireAuth();
       onNotify('Please sign in before running AI Crisis Analysis.', 'error');
       return;
     }
+    busyRef.current = true;
     setBusyAction('analyze');
     setAnalysisFeedback({
       state: 'running',
@@ -189,6 +201,7 @@ export function CrisisPreventionView({
       }
 
       const refreshed = await loadScenario();
+      skipNextRefreshEffectRef.current = true;
       onRefresh();
 
       if (!mountedRef.current) return;
@@ -227,17 +240,20 @@ export function CrisisPreventionView({
         onNotify(msg, 'error');
       }
     } finally {
+      busyRef.current = false;
       if (mountedRef.current) setBusyAction('none');
     }
   };
 
   const handleApproveAndExecute = async (step: 'approve' | 'complete') => {
+    if (busyRef.current) return;
     if (!operatorAuthorized) {
       onRequireAuth();
       onNotify('Sign in as an Admin or Approver to authorize inventory transfers.', 'error');
       return;
     }
     if (!crisisProposal) return;
+    busyRef.current = true;
     setBusyAction(step);
     try {
       if (step === 'approve') {
@@ -250,10 +266,12 @@ export function CrisisPreventionView({
         onNotify(`Executed simulated transfer ${crisisProposal.id}. Forecasts recalculated automatically.`);
       }
       await loadScenario();
+      skipNextRefreshEffectRef.current = true;
       onRefresh();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Action failed', 'error');
     } finally {
+      busyRef.current = false;
       if (mountedRef.current) setBusyAction('none');
     }
   };
