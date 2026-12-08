@@ -1,0 +1,6 @@
+{
+  "name": "MediFlow AI",
+  "description": "Autonomous Agentic Medicine Supply Intelligence Platform — Predict. Prevent. Protect.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
