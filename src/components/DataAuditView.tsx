@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Download, RotateCcw, Upload, UserPlus } from 'lucide-react';
 import type { OperatorRole } from '../shared/types';
+import { getErrorMessage } from '../shared/errors';
 import { api, type OverviewPayload, type PublicOperatorUser } from '../lib/api';
+import { stripSimSuffix } from '../lib/uiHelpers';
 
 interface DataAuditViewProps {
   overview: OverviewPayload;
@@ -103,7 +105,7 @@ export function DataAuditView({
       skipNextBatchRefreshRef.current = true;
       onRefresh();
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Update failed', 'error');
+      onNotify(getErrorMessage(err, 'Update failed'), 'error');
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -135,7 +137,7 @@ export function DataAuditView({
       skipNextBatchRefreshRef.current = true;
       onRefresh();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'CSV import failed';
+      const msg = getErrorMessage(err, 'CSV import failed');
       setImportResult(msg);
       onNotify(msg, 'error');
     } finally {
@@ -160,7 +162,7 @@ export function DataAuditView({
       skipNextBatchRefreshRef.current = true;
       onRefresh();
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Reset failed', 'error');
+      onNotify(getErrorMessage(err, 'Reset failed'), 'error');
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -185,7 +187,7 @@ export function DataAuditView({
       setNewPassword('');
       onNotify(`Created ${res.user.role} operator "${res.user.username}".`);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to create operator', 'error');
+      onNotify(getErrorMessage(err, 'Failed to create operator'), 'error');
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -213,7 +215,7 @@ export function DataAuditView({
       URL.revokeObjectURL(url);
       onNotify('Exported simulated inventory CSV.');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to export CSV', 'error');
+      onNotify(getErrorMessage(err, 'Failed to export CSV'), 'error');
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -315,7 +317,7 @@ export function DataAuditView({
               <option value="ALL">All Facilities (First 40)</option>
               {overview.facilities.map((f) => (
                 <option key={f.id} value={f.id}>
-                  {f.code} — {f.name.replace(' (Sim)', '')}
+                  {f.code} — {stripSimSuffix(f.name)}
                 </option>
               ))}
             </select>
@@ -325,12 +327,12 @@ export function DataAuditView({
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
-                  <th className="py-2 pr-2 font-medium">Batch</th>
-                  <th className="py-2 pr-2 font-medium">Medicine</th>
-                  <th className="py-2 pr-2 font-medium text-right">Expiry</th>
-                  <th className="py-2 pr-2 font-medium text-right">Reserved</th>
-                  <th className="py-2 pr-2 font-medium text-right">Qty</th>
-                  <th className="py-2 font-medium text-right">Edit</th>
+                  <th scope="col" className="py-2 pr-2 font-medium">Batch</th>
+                  <th scope="col" className="py-2 pr-2 font-medium">Medicine</th>
+                  <th scope="col" className="py-2 pr-2 font-medium text-right">Expiry</th>
+                  <th scope="col" className="py-2 pr-2 font-medium text-right">Reserved</th>
+                  <th scope="col" className="py-2 pr-2 font-medium text-right">Qty</th>
+                  <th scope="col" className="py-2 font-medium text-right">Edit</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -462,7 +464,12 @@ export function DataAuditView({
               <select
                 id="new-op-role"
                 value={newRole}
-                onChange={(e) => setNewRole(e.target.value as OperatorRole)}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (v === 'approver' || v === 'analyst' || v === 'admin') {
+                    setNewRole(v);
+                  }
+                }}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
               >
                 <option value="approver">approver (approvals + AI)</option>
@@ -495,11 +502,11 @@ export function DataAuditView({
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
-                <th className="py-2 pr-3 font-medium">Timestamp</th>
-                <th className="py-2 pr-3 font-medium">Actor</th>
-                <th className="py-2 pr-3 font-medium">Action</th>
-                <th className="py-2 pr-3 font-medium">Entity</th>
-                <th className="py-2 font-medium">Details</th>
+                <th scope="col" className="py-2 pr-3 font-medium">Timestamp</th>
+                <th scope="col" className="py-2 pr-3 font-medium">Actor</th>
+                <th scope="col" className="py-2 pr-3 font-medium">Action</th>
+                <th scope="col" className="py-2 pr-3 font-medium">Entity</th>
+                <th scope="col" className="py-2 font-medium">Details</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">

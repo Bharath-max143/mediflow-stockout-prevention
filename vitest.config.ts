@@ -12,8 +12,12 @@ export default defineConfig({
       provider: 'v8',
       reporter: ['text', 'json-summary'],
       include: [
+        'server/ai/**/*.ts',
         'server/engines/**/*.ts',
+        'server/middleware/**/*.ts',
+        'server/routes/**/*.ts',
         'server/security/**/*.ts',
+        'server/storage/**/*.ts',
         'server/store.ts',
         'server/tools.ts',
         'server/geminiAgents.ts',

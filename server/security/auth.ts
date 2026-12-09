@@ -1,7 +1,32 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { z } from 'zod';
 import type { OperatorRole } from '../../src/shared/types.ts';
+
+const OperatorRoleSchema = z.enum(['admin', 'approver', 'analyst', 'demo_evaluator']);
+
+const StoredOperatorUserSchema = z.object({
+  id: z.string().min(1),
+  username: z.string().min(1),
+  displayName: z.string().min(1),
+  role: OperatorRoleSchema,
+  salt: z.string().min(1),
+  passwordHash: z.string().min(1),
+  createdAt: z.string().min(1),
+});
+
+const TokenPayloadSchema = z.object({
+  userId: z.string().min(1),
+  username: z.string().min(1),
+  operatorName: z.string().min(1),
+  role: OperatorRoleSchema,
+  isDemo: z.boolean().optional(),
+  demoSessionId: z.string().optional(),
+  jti: z.string().min(1),
+  issuedAt: z.number(),
+  expiresAt: z.number(),
+});
 
 export interface StoredOperatorUser {
   id: string;
@@ -99,9 +124,10 @@ export class OperatorAuthService {
       const baseDir = path.dirname(this.usersFilePath);
       if (!this.usersFilePath.startsWith(baseDir + path.sep)) return;
       if (fs.existsSync(this.usersFilePath)) {
-        const parsed = JSON.parse(fs.readFileSync(this.usersFilePath, 'utf8')) as StoredOperatorUser[];
-        if (Array.isArray(parsed)) {
-          this.users = parsed;
+        const raw: unknown = JSON.parse(fs.readFileSync(this.usersFilePath, 'utf8'));
+        const validated = z.array(StoredOperatorUserSchema).safeParse(raw);
+        if (validated.success) {
+          this.users = validated.data;
         }
       }
     } catch {
@@ -357,26 +383,23 @@ export class OperatorAuthService {
     }
 
     try {
-      const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as AuthenticatedOperator;
-      if (
-        !parsed.userId ||
-        !parsed.username ||
-        !parsed.role ||
-        !parsed.jti ||
-        typeof parsed.expiresAt !== 'number'
-      ) {
-        return null;
-      }
-      if (!['admin', 'approver', 'analyst', 'demo_evaluator'].includes(parsed.role)) return null;
+      const raw: unknown = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+      const validated = TokenPayloadSchema.safeParse(raw);
+      if (!validated.success) return null;
+      const parsed = validated.data;
+
       if (parsed.role === 'demo_evaluator') {
-        if (parsed.isDemo !== true || typeof parsed.demoSessionId !== 'string' || !DEMO_SESSION_ID_REGEX.test(parsed.demoSessionId)) {
+        if (
+          parsed.isDemo !== true ||
+          typeof parsed.demoSessionId !== 'string' ||
+          !DEMO_SESSION_ID_REGEX.test(parsed.demoSessionId)
+        ) {
           return null;
         }
       } else if (parsed.isDemo === true || parsed.demoSessionId !== undefined) {
         return null;
       }
-      if (Date.now() > parsed.expiresAt) return null;
-      if (this.revokedJtis.has(parsed.jti)) return null;
+      if (Date.now() > parsed.expiresAt || this.revokedJtis.has(parsed.jti)) return null;
       return parsed;
     } catch {
       return null;

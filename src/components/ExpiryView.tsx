@@ -11,10 +11,11 @@ import {
 } from 'recharts';
 import type { ExpiryBatchAnalysis } from '../shared/types';
 import { api, formatInr, type OverviewPayload } from '../lib/api';
+import { CHART_TOOLTIP_STYLE, stripSimSuffix, type TabId } from '../lib/uiHelpers';
 
 interface ExpiryViewProps {
   overview: OverviewPayload;
-  onNavigate: (tab: string) => void;
+  onNavigate: (tab: TabId) => void;
 }
 
 export function ExpiryView({ overview, onNavigate }: ExpiryViewProps) {
@@ -70,6 +71,7 @@ export function ExpiryView({ overview, onNavigate }: ExpiryViewProps) {
           </p>
         </div>
         <button
+          type="button"
           onClick={() => onNavigate('redistribution')}
           className="px-4 py-2 text-xs font-medium rounded-lg bg-teal-600 hover:bg-teal-700 text-white whitespace-nowrap shrink-0 cursor-pointer"
         >
@@ -126,16 +128,7 @@ export function ExpiryView({ overview, onNavigate }: ExpiryViewProps) {
               <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
               <XAxis dataKey="bucket" tick={{ fontSize: 11, fill: '#64748b' }} />
               <YAxis tick={{ fontSize: 11, fill: '#64748b' }} width={56} />
-              <Tooltip
-                formatter={(val) => formatInr(Number(val))}
-                contentStyle={{
-                  backgroundColor: '#0f172a',
-                  borderColor: '#334155',
-                  borderRadius: 8,
-                  color: '#f8fafc',
-                  fontSize: 12,
-                }}
-              />
+              <Tooltip formatter={(val) => formatInr(Number(val))} contentStyle={CHART_TOOLTIP_STYLE} />
               <Bar dataKey="valueAtRiskInr" name="Value at Risk (INR)" radius={[4, 4, 0, 0]}>
                 {overview.expiryBuckets.map((entry) => (
                   <Cell
@@ -163,6 +156,7 @@ export function ExpiryView({ overview, onNavigate }: ExpiryViewProps) {
           <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-lg">
             {[7, 15, 30, 60].map((d) => (
               <button
+                type="button"
                 key={d}
                 onClick={() => setWindowDays(d)}
                 className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -189,16 +183,16 @@ export function ExpiryView({ overview, onNavigate }: ExpiryViewProps) {
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                <th className="py-2 pr-3 font-medium">Batch</th>
-                <th className="py-2 pr-3 font-medium">Facility</th>
-                <th className="py-2 pr-3 font-medium">Medicine</th>
-                <th className="py-2 pr-3 font-medium text-right">Expiry</th>
-                <th className="py-2 pr-3 font-medium text-right">Usable</th>
-                <th className="py-2 pr-3 font-medium text-right">FEFO Used</th>
-                <th className="py-2 pr-3 font-medium text-right">Est. Waste</th>
-                <th className="py-2 pr-3 font-medium text-right">Value Risk</th>
-                <th className="py-2 pr-3 font-medium text-right">Transferable</th>
-                <th className="py-2 font-medium">Recommended Preventive Action</th>
+                <th scope="col" className="py-2 pr-3 font-medium">Batch</th>
+                <th scope="col" className="py-2 pr-3 font-medium">Facility</th>
+                <th scope="col" className="py-2 pr-3 font-medium">Medicine</th>
+                <th scope="col" className="py-2 pr-3 font-medium text-right">Expiry</th>
+                <th scope="col" className="py-2 pr-3 font-medium text-right">Usable</th>
+                <th scope="col" className="py-2 pr-3 font-medium text-right">FEFO Used</th>
+                <th scope="col" className="py-2 pr-3 font-medium text-right">Est. Waste</th>
+                <th scope="col" className="py-2 pr-3 font-medium text-right">Value Risk</th>
+                <th scope="col" className="py-2 pr-3 font-medium text-right">Transferable</th>
+                <th scope="col" className="py-2 font-medium">Recommended Preventive Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -208,7 +202,7 @@ export function ExpiryView({ overview, onNavigate }: ExpiryViewProps) {
                     {b.batchNumber}
                   </td>
                   <td className="py-2.5 pr-3 text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                    {b.facilityName.replace(' (Sim)', '')}
+                    {stripSimSuffix(b.facilityName)}
                   </td>
                   <td className="py-2.5 pr-3 text-slate-900 dark:text-slate-100 whitespace-nowrap">
                     {b.medicineName} {b.strength}

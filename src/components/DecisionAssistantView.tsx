@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { Send, ShieldCheck, Terminal } from 'lucide-react';
+import { getErrorMessage } from '../shared/errors';
 import { api } from '../lib/api';
 
 interface DecisionAssistantViewProps {
@@ -112,7 +113,7 @@ export function DecisionAssistantView({
           id: `e-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           role: 'assistant',
           isError: true,
-          content: `Request failed: ${err instanceof Error ? err.message : 'Unknown error'}`,
+          content: `Request failed: ${getErrorMessage(err, 'Unknown error')}`,
         },
       ]);
     } finally {

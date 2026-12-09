@@ -1,7 +1,9 @@
 import { useRef, useState } from 'react';
 import { CheckCircle2, Edit3, ShieldCheck, Truck, XCircle } from 'lucide-react';
 import type { TransferProposal, TransferStatus } from '../shared/types';
+import { getErrorMessage } from '../shared/errors';
 import { api, formatInr, type OverviewPayload } from '../lib/api';
+import { formatFacilityName, formatMedicineName } from '../lib/uiHelpers';
 
 interface RedistributionViewProps {
   overview: OverviewPayload;
@@ -33,12 +35,8 @@ export function RedistributionView({
   const [busyId, setBusyId] = useState<string | null>(null);
   const busyRef = useRef(false);
 
-  const facilityName = (id: string) =>
-    overview.facilities.find((f) => f.id === id)?.name.replace(' (Sim)', '') ?? id;
-  const medicineName = (id: string) => {
-    const m = overview.medicines.find((x) => x.id === id);
-    return m ? `${m.name} ${m.strength}` : id;
-  };
+  const facilityName = (id: string) => formatFacilityName(overview.facilities, id);
+  const medicineName = (id: string) => formatMedicineName(overview.medicines, id);
 
   const runAction = async (id: string, fn: () => Promise<unknown>, successMsg: string) => {
     if (busyRef.current) return;
@@ -54,7 +52,7 @@ export function RedistributionView({
       setEditingId(null);
       onRefresh();
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Action failed', 'error');
+      onNotify(getErrorMessage(err, 'Action failed'), 'error');
     } finally {
       busyRef.current = false;
       setBusyId(null);
@@ -92,6 +90,7 @@ export function RedistributionView({
       <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-lg w-fit">
         {['ALL', 'Proposed', 'Approved', 'In Transit', 'Completed', 'Rejected', 'Cancelled'].map((s) => (
           <button
+            type="button"
             key={s}
             onClick={() => setStatusFilter(s)}
             className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -141,6 +140,7 @@ export function RedistributionView({
                   {tp.status === 'Proposed' && !isEditing && (
                     <>
                       <button
+                        type="button"
                         disabled={isBusy}
                         onClick={() => {
                           setEditingId(tp.id);
@@ -152,6 +152,7 @@ export function RedistributionView({
                         Modify Qty
                       </button>
                       <button
+                        type="button"
                         disabled={isBusy}
                         onClick={() =>
                           runAction(
@@ -166,6 +167,7 @@ export function RedistributionView({
                         Approve & Reserve
                       </button>
                       <button
+                        type="button"
                         disabled={isBusy}
                         onClick={() =>
                           runAction(
@@ -186,12 +188,14 @@ export function RedistributionView({
                     <div className="flex items-center gap-2">
                       <input
                         type="number"
+                        aria-label={`Updated transfer quantity for proposal ${tp.id}`}
                         min={1}
                         value={editQty}
                         onChange={(e) => setEditQty(Number(e.target.value))}
                         className="w-20 px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
                       />
                       <button
+                        type="button"
                         disabled={isBusy}
                         onClick={() => {
                           if (!Number.isInteger(editQty) || editQty < 1 || editQty > 100000) {
@@ -209,6 +213,7 @@ export function RedistributionView({
                         Revalidate & Save
                       </button>
                       <button
+                        type="button"
                         onClick={() => setEditingId(null)}
                         className="px-2.5 py-1.5 text-xs text-slate-600 dark:text-slate-400 hover:underline cursor-pointer"
                       >
@@ -220,6 +225,7 @@ export function RedistributionView({
                   {tp.status === 'Approved' && (
                     <>
                       <button
+                        type="button"
                         disabled={isBusy}
                         onClick={() =>
                           runAction(
@@ -234,6 +240,7 @@ export function RedistributionView({
                         Dispatch Transit
                       </button>
                       <button
+                        type="button"
                         disabled={isBusy}
                         onClick={() =>
                           runAction(
@@ -248,6 +255,7 @@ export function RedistributionView({
                         Complete Transfer
                       </button>
                       <button
+                        type="button"
                         disabled={isBusy}
                         onClick={() =>
                           runAction(
@@ -265,6 +273,7 @@ export function RedistributionView({
 
                   {tp.status === 'In Transit' && (
                     <button
+                      type="button"
                       disabled={isBusy}
                       onClick={() =>
                         runAction(

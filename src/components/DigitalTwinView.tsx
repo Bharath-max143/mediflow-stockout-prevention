@@ -10,7 +10,9 @@ import {
 } from 'recharts';
 import { FlaskConical, RotateCcw } from 'lucide-react';
 import type { DigitalTwinParams, DigitalTwinResult } from '../shared/types';
+import { getErrorMessage } from '../shared/errors';
 import { api, formatInr, type OverviewPayload } from '../lib/api';
+import { CHART_TOOLTIP_STYLE, stripSimSuffix } from '../lib/uiHelpers';
 
 interface DigitalTwinViewProps {
   overview: OverviewPayload;
@@ -52,7 +54,7 @@ export function DigitalTwinView({ overview }: DigitalTwinViewProps) {
       if (mountedRef.current) setResult(res);
     } catch (err) {
       if (mountedRef.current) {
-        setErrorMsg(err instanceof Error ? err.message : 'Digital Twin simulation failed. Please try again.');
+        setErrorMsg(getErrorMessage(err, 'Digital Twin simulation failed. Please try again.'));
       }
     } finally {
       loadingRef.current = false;
@@ -97,6 +99,7 @@ export function DigitalTwinView({ overview }: DigitalTwinViewProps) {
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <button
+            type="button"
             disabled={loading}
             onClick={() => {
               const base: DigitalTwinParams = {
@@ -118,6 +121,7 @@ export function DigitalTwinView({ overview }: DigitalTwinViewProps) {
             Reset Baseline
           </button>
           <button
+            type="button"
             disabled={loading}
             onClick={() => runSim(params)}
             className="px-4 py-2 text-xs font-medium rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
@@ -225,7 +229,7 @@ export function DigitalTwinView({ overview }: DigitalTwinViewProps) {
             <option value="">None (All 10 Operational)</option>
             {overview.facilities.map((f) => (
               <option key={f.id} value={f.id}>
-                Close {f.name.replace(' (Sim)', '')}
+                Close {stripSimSuffix(f.name)}
               </option>
             ))}
           </select>
@@ -296,21 +300,17 @@ export function DigitalTwinView({ overview }: DigitalTwinViewProps) {
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 mb-3">
                 Baseline vs. AI Intervention Outcomes (Identical Demand)
               </h2>
-              <div className="h-60 w-full">
+              <div
+                className="h-60 w-full"
+                role="img"
+                aria-label="Bar chart comparing baseline versus AI intervention stockouts, critical alerts, and 14-day stockout days under Digital Twin scenario"
+              >
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={compareChartData} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
                     <XAxis dataKey="metric" tick={{ fontSize: 11, fill: '#64748b' }} />
                     <YAxis tick={{ fontSize: 11, fill: '#64748b' }} width={36} />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: '#0f172a',
-                        borderColor: '#334155',
-                        borderRadius: 8,
-                        color: '#f8fafc',
-                        fontSize: 12,
-                      }}
-                    />
+                    <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
                     <Bar dataKey="Baseline" fill="#dc2626" radius={[4, 4, 0, 0]} />
                     <Bar dataKey="Intervention" fill="#059669" radius={[4, 4, 0, 0]} />
                   </BarChart>
@@ -328,18 +328,18 @@ export function DigitalTwinView({ overview }: DigitalTwinViewProps) {
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
-                    <th className="py-2 pr-2 font-medium">Facility</th>
-                    <th className="py-2 pr-2 font-medium">Medicine</th>
-                    <th className="py-2 pr-2 font-medium text-right">Base Gap</th>
-                    <th className="py-2 pr-2 font-medium text-right">After AI</th>
-                    <th className="py-2 font-medium">Simulated Action</th>
+                    <th scope="col" className="py-2 pr-2 font-medium">Facility</th>
+                    <th scope="col" className="py-2 pr-2 font-medium">Medicine</th>
+                    <th scope="col" className="py-2 pr-2 font-medium text-right">Base Gap</th>
+                    <th scope="col" className="py-2 pr-2 font-medium text-right">After AI</th>
+                    <th scope="col" className="py-2 font-medium">Simulated Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                   {result.topAffectedItems.map((item) => (
                     <tr key={`${item.facilityId}-${item.medicineId}`}>
                       <td className="py-2 pr-2 font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                        {item.facilityName.replace(' (Sim)', '')}
+                        {stripSimSuffix(item.facilityName)}
                       </td>
                       <td className="py-2 pr-2 text-slate-700 dark:text-slate-300 whitespace-nowrap">
                         {item.medicineName}

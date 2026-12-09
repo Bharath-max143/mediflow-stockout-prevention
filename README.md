@@ -93,10 +93,10 @@ This script generates random, high-entropy per-run demo passwords locally, hashe
 
 ## Architecture & Documentation
 
-- **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)** — Modular backend architecture (`server/engines/*`, `server/security/*`, `server/tools.ts`, `server/geminiAgents.ts`, `server/store.ts`, `server/app.ts`), versioned WeakMap caching, and non-dropping deferred auto-analysis queue.
+- **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)** — Modular backend architecture (`server/engines/*`, `server/ai/*`, `server/storage/*`, `server/middleware/*`, `server/routes/*`, `server/security/*`, `server/tools.ts`, `server/geminiAgents.ts`, `server/store.ts`, `server/app.ts`), versioned WeakMap caching, isolated demo sandboxes, and lazy-loaded frontend code splitting.
 - **[`docs/PROBLEM_ALIGNMENT.md`](docs/PROBLEM_ALIGNMENT.md)** — Explicit traceability matrix linking all five mandatory problem statement requirements to code modules, endpoints, UI views, and automated E2E tests.
 - **[`docs/API.md`](docs/API.md)** — Complete REST API reference with RBAC role matrix, Zod validation rules, confirmation header requirements, and rate limits.
-- **[`docs/TEST_REPORT.md`](docs/TEST_REPORT.md)** — Genuine executed verification, V8 coverage, benchmark, and `axe-core` accessibility report.
+- **[`docs/TEST_REPORT.md`](docs/TEST_REPORT.md)** — Genuine executed verification, V8 coverage (`96.02%` lines), AST complexity audit, benchmark, and `axe-core` accessibility report.
 
 ---
 
@@ -104,10 +104,10 @@ This script generates random, high-entropy per-run demo passwords locally, hashe
 
 | Evaluation Parameter | Key Engineering Improvements Implemented |
 | :--- | :--- |
-| **1. Security** | Replaced insecure `/api/auth/operator-session` (`404`) with `crypto.scrypt` salted password login, constant-time verification, server-assigned RBAC (`admin`, `approver`, `analyst`), HMAC-SHA256 Bearer tokens held strictly in JS memory with revocation, `ADMIN_SETUP_SECRET`-protected first-run bootstrap, `X-Human-Approval-Confirmed` guard on approvals, strict Zod validation (`400`) on all API bodies, sliding-window rate limiters (`429` + `Retry-After`) on auth/AI/mutation routes, CSV formula-injection sanitization, and automated `npm run secret-scan`. |
-| **2. Code Quality** | Enabled strict TypeScript (`strict: true`, 0 errors), ESLint 10 + React Hooks linting (0 errors, 0 warnings), Prettier config, modularized `server/engines/*`, `server/security/*`, and `server/app.ts`, fixed production `npm run build` + `npm start` (`dist/server.mjs`), and added GitHub Actions CI (`.github/workflows/ci.yml`). |
-| **3. Efficiency** | WeakMap dataset-versioned cache with automatic invalidation on every store mutation (**36.2× to 22,220.5×** benchmarked speedups), compact Gemini tool payloads, and a non-dropping deferred auto-analysis trigger queue so concurrent mutations are never silently lost. |
-| **4. Testing** | Vitest + Supertest + `jsdom` + `axe-core` suite (**8 files, 50 tests, 0 failed**) covering independent hand-calculated forecasting/safety-stock math, all 22 agent tools, dynamic Supervisor delegation, security/RBAC/rate-limiting, evaluator sandbox isolation & layered Gemini rate limits, crisis replay consistency, 10-turn multi-turn AI conversation & long-reply compaction stress tests, Gemini 500/503/429/404/network failover, Cloud Run `trust proxy` & `/api/health` contracts, cross-module KPI consistency, and full 5-pillar HTTP E2E flows. **97.26% statement / 99.12% line coverage** on `server/engines/*`. |
+| **1. Security** | Replaced insecure `/api/auth/operator-session` (`404`) with `crypto.scrypt` salted password login, constant-time verification, server-assigned RBAC (`admin`, `approver`, `analyst`, `demo_evaluator`), HMAC-SHA256 Bearer tokens held strictly in JS memory with revocation, `ADMIN_SETUP_SECRET`-protected first-run bootstrap, `X-Human-Approval-Confirmed` guard on approvals, strict Zod validation (`400`) on all API bodies, layered sliding-window rate limiters (`429` + `Retry-After`) on auth/AI/mutation routes, CSV formula-injection sanitization, and automated `npm run secret-scan`. |
+| **2. Code Quality** | Enabled strict TypeScript (`strict: true`, `noUnusedLocals: true`, `noUnusedParameters: true`, `0` errors), ESLint 10 + React Hooks linting (`0` errors, `0` warnings), decomposed `server/geminiAgents.ts` (`1,348 → 288` lines), `server/store.ts` (`1,082 → 819` lines), `server/tools.ts` (`TOOL_HANDLERS` map), and `server/routes/*` with **0 circular dependencies**, **0 `!` non-null assertions**, **-90% type assertions**, **-46.5% max cyclomatic complexity**, and GitHub Actions CI (`.github/workflows/ci.yml`). |
+| **3. Efficiency** | WeakMap dataset-versioned cache with automatic invalidation on every store mutation, O(1) `Map` lookups across inventory/CSV/tool layers, route-level `React.lazy` + Rolldown vendor splitting reducing main entry JS by **94.7%** (`1,143.54 kB → 60.68 kB`, zero build warnings), and a non-dropping deferred auto-analysis trigger queue. |
+| **4. Testing** | Vitest + Supertest + `jsdom` + `axe-core` suite (**10 files, 67 tests, 0 failed**) achieving **96.02% line / 94.17% statement / 98.50% function / 81.94% branch coverage** across all tracked backend modules (including **99.12% lines** on `server/engines/*` and **100% lines** on `proposalRoutes.ts`, `aiRoutes.ts`, and `capabilityProbe.ts`). |
 | **5. Accessibility** | Preserved existing visual design while implementing WCAG 2.1 AA skip link, semantic landmarks (`<header>`, `<nav>`, `<main>`), `aria-current="page"`, Escape-key modal close, `focus-visible` outlines, explicit `<label htmlFor>` / `aria-label` associations, `aria-live="polite"` notifications, and verified **0 critical/serious `axe-core` violations**. |
 | **6. Problem Statement Alignment** | Complete end-to-end delivery of all 5 pillars (Predictive Stockout, FEFO Expiry, Smart Redistribution, Intelligent Procurement, and Agentic Decision Intelligence) verified on a realistic 10-facility, 30-medicine simulated Hyderabad healthcare network with live Digital Twin impact quantification. |
 
@@ -115,25 +115,26 @@ This script generates random, high-entropy per-run demo passwords locally, hashe
 
 ## Genuine Verified Test & Benchmark Results
 
-All checks below were executed directly against this codebase and re-verified inside a clean checkout via `npm ci` (full details in [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md)):
+All checks below were executed directly against this codebase (full details in [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md)):
 
 ```bash
-npm ci                  # PASSED — fresh checkout, 456 packages, 0 high vulnerabilities (npm audit)
+npm ci                  # PASSED — synchronized package-lock.json, 0 high/critical vulnerabilities
 npm run secret-scan     # PASSED — 0 hardcoded credentials or unignored sensitive files
 npm run lint            # PASSED — tsc --noEmit (strict: true), 0 errors
 npm run lint:eslint     # PASSED — eslint ., 0 errors, 0 warnings
-npm run test:coverage   # PASSED — 8/8 files, 50/50 tests passed
-npm run benchmark       # PASSED — forecastAllPairs 181.88ms -> 0.008ms (22,220.5x)
-npm run build           # PASSED — Vite SPA + esbuild dist/server.mjs
+npm run test:coverage   # PASSED — 10/10 files, 67/67 tests passed (96.02% backend line coverage)
+npm run benchmark       # PASSED — WeakMap versioned engine cache benchmark
+npm run build           # PASSED — Vite 8 SPA (60.68 kB entry, 0 warnings) + dist/server.mjs (275.2 kB)
 ```
 
-- **Critical Business Logic Coverage (`server/engines/*`):** `97.26%` Statements | `100.00%` Functions | `99.12%` Lines
-- **Executable Agent Tools (`server/tools.ts`):** `92.16%` Statements | `100.00%` Functions | `95.02%` Lines
-- **Security Layer (`server/security/*`):** `89.28%` Statements | `95.45%` Functions | `93.17%` Lines
-- **Gemini Orchestrator (`server/geminiAgents.ts`):** `80.70%` Statements | `90.54%` Functions | `81.49%` Lines
-- **Overall Tracked Backend:** `86.85%` Statements | `93.67%` Functions | `88.50%` Lines
+- **Critical Business Logic Coverage (`server/engines/*`):** `97.11%` Statements | `100.00%` Functions | `99.12%` Lines
+- **Route Modules (`server/routes/*`):** `95.35%` Statements | `96.47%` Functions | `97.17%` Lines (`proposalRoutes.ts` & `aiRoutes.ts` at `100%` Lines)
+- **Storage & Demo Sandbox Layer (`server/storage/*`):** `97.14%` Statements | `100.00%` Functions | `97.53%` Lines
+- **AI Orchestration & Capability Probe (`server/ai/*` + `server/geminiAgents.ts`):** `93.21%–97.84%` Statements | `93.99%–97.84%` Lines
+- **Security Layer (`server/security/*`):** `92.03%` Statements | `100.00%` Functions | `95.19%` Lines
+- **Overall Tracked Backend:** `94.17%` Statements | `81.94%` Branches | `98.50%` Functions | `96.02%` Lines
 
 ### Live Gemini Verification & Known Architectural Notes
-- **Live Remote Gemini API Execution:** Previously verified live model discovery (`GET /api/ai/models`, 15 non-deprecated models including `gemini-3.5-flash` and `gemini-3.5-flash-lite`), dual capability probe (`connected: true`, `structuredOutputVerified: true`, `functionCallingVerified: true`), live Supervisor workflow (`WF-MXEC81IO`, `gemini-3.5-flash`), and live Decision Assistant failover (`gemini-3.5-flash-lite`). When `GEMINI_API_KEY` is absent or quotas are exhausted, the server honestly reports `connected: false` and operates in functional **Algorithm-Only Fallback Mode**.
-- **Cloud Run & Ephemeral Storage Behavior:** Production server (`dist/server.mjs`) binds to `0.0.0.0:$PORT`, enables `trust proxy` (`1`) for accurate per-client IP rate limiting behind Cloud Run load balancers, serves `GET /api/health`, returns JSON `404` for unknown `/api/*` routes, sets immutable cache headers on hashed `/assets/*`, and handles `SIGTERM`/`SIGINT` gracefully. **Storage limitation:** Evaluator demo sandboxes are intentionally in-memory (2h TTL, cleared on logout or container restart) and primary simulated state persists to local JSON files under `data/` (ephemeral across Cloud Run cold starts/redeployments; multi-instance production deployments should attach a managed database and shared session/rate-limit store).
+- **Live Remote Gemini API Execution:** Configured with primary **`gemini-3.5-flash`** and fallback **`gemini-3.5-flash-lite`** across an ordered verified failover chain. When `GEMINI_API_KEY` is absent or upstream quotas are exhausted, the server honestly reports `connected: false` and operates in functional **Algorithm-Only Fallback Mode**.
+- **Cloud Run & Ephemeral Storage Behavior:** Production server (`dist/server.mjs`) binds to `0.0.0.0:$PORT`, enables `trust proxy` (`1`) for accurate per-client IP rate limiting behind Cloud Run load balancers, serves `GET /api/health`, returns JSON `404` for unknown `/api/*` routes, sets immutable cache headers on hashed `/assets/*`, and handles `SIGTERM`/`SIGINT` gracefully. **Storage limitation:** Evaluator demo sandboxes are intentionally in-memory (2h TTL, LRU max 50, cleared on logout or container restart) and primary simulated state persists to local JSON files under `data/` (ephemeral across Cloud Run cold starts/redeployments; multi-instance production deployments should attach a managed database and shared session/rate-limit store).
 - **Intentionally Public Synthetic Read/Sandbox Routes:** Read-only simulated dashboard routes (`/api/overview`, `/api/forecasts`, `/api/expiry`, `/api/inventory/batches`, `/api/crisis-scenario`, `/api/ai/status`, `/api/health`) and the isolated Digital Twin sandbox (`/api/digital-twin/simulate`) are intentionally public for synthetic demo inspection with sliding-window rate limiting and `X-MediFlow-Data-Scope` headers, whereas bulk CSV export (`/api/data/export-csv`), cache telemetry (`/api/metrics/cache`), AI routes, approvals, and mutations require authenticated RBAC tokens (see [`docs/API.md`](docs/API.md)).

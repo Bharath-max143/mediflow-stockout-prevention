@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { AgentId, AgentWorkflowRun, GeminiConnectionStatus } from '../shared/types';
 import type { OverviewPayload } from '../lib/api';
+import { stripSimSuffix } from '../lib/uiHelpers';
 
 interface AgentControlViewProps {
   overview: OverviewPayload;
@@ -96,6 +97,7 @@ export function AgentControlView({
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
+            type="button"
             onClick={onTestConnection}
             disabled={testingConnection}
             className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
@@ -104,6 +106,7 @@ export function AgentControlView({
             {testingConnection ? 'Testing Gemini...' : 'Test AI Connection'}
           </button>
           <button
+            type="button"
             onClick={() => setShowHistory((v) => !v)}
             className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
@@ -112,6 +115,7 @@ export function AgentControlView({
           </button>
           {isRunning ? (
             <button
+              type="button"
               onClick={onStopWorkflow}
               className="px-4 py-2 text-xs font-medium rounded-lg bg-red-600 hover:bg-red-700 text-white flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
@@ -120,6 +124,7 @@ export function AgentControlView({
             </button>
           ) : (
             <button
+              type="button"
               onClick={() => {
                 setSelectedHistoryId(null);
                 void onRunWorkflow({});
@@ -173,7 +178,7 @@ export function AgentControlView({
             <option value="">Select Facility...</option>
             {overview.facilities.map((f) => (
               <option key={f.id} value={f.id}>
-                {f.code} — {f.name.replace(' (Sim)', '')}
+                {f.code} — {stripSimSuffix(f.name)}
               </option>
             ))}
           </select>
@@ -228,6 +233,7 @@ export function AgentControlView({
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
               {history.map((run) => (
                 <button
+                  type="button"
                   key={run.id}
                   onClick={() => setSelectedHistoryId(run.id)}
                   className={`p-3 rounded-lg border text-left text-xs transition-colors cursor-pointer ${
@@ -291,8 +297,9 @@ export function AgentControlView({
               ['safety_validation', 'procurement'],
               ['procurement', 'decision_intelligence'],
             ].map(([fromId, toId]) => {
-              const a = AGENT_META.find((m) => m.id === fromId)!;
-              const b = AGENT_META.find((m) => m.id === toId)!;
+              const a = AGENT_META.find((m) => m.id === fromId);
+              const b = AGENT_META.find((m) => m.id === toId);
+              if (!a || !b) return null;
               const fired = firedEdges.has(`${fromId}->${toId}`) || firedEdges.has(`${toId}->${fromId}`);
               const isActiveNow =
                 isRunning &&
@@ -464,12 +471,12 @@ export function AgentControlView({
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                  <th className="py-2 pr-3 font-medium">Phase</th>
-                  <th className="py-2 pr-3 font-medium">Agent</th>
-                  <th className="py-2 pr-3 font-medium">Tool Selected</th>
-                  <th className="py-2 pr-3 font-medium">Input Summary</th>
-                  <th className="py-2 pr-3 font-medium">Output / Decision Summary</th>
-                  <th className="py-2 font-medium text-right">Duration</th>
+                  <th scope="col" className="py-2 pr-3 font-medium">Phase</th>
+                  <th scope="col" className="py-2 pr-3 font-medium">Agent</th>
+                  <th scope="col" className="py-2 pr-3 font-medium">Tool Selected</th>
+                  <th scope="col" className="py-2 pr-3 font-medium">Input Summary</th>
+                  <th scope="col" className="py-2 pr-3 font-medium">Output / Decision Summary</th>
+                  <th scope="col" className="py-2 font-medium text-right">Duration</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">

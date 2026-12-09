@@ -295,9 +295,9 @@ describe('Production-Readiness Audit — Stress, Edge Cases, Gemini Resilience &
     let fallbackCalls = 0;
     setGeminiClientFactoryForTests(() => ({
       models: {
-        generateContent: async (args: Record<string, unknown>) => {
+        generateContent: async (args) => {
           const model = String(args.model ?? '');
-          const cfg = args.config as { tools?: unknown[] } | undefined;
+          const cfg = args.config;
           const contents = args.contents;
           if (model === 'gemini-3.5-flash') {
             primaryCalls += 1;
@@ -339,7 +339,7 @@ describe('Production-Readiness Audit — Stress, Edge Cases, Gemini Resilience &
     let dailyQuotaAttempts = 0;
     setGeminiClientFactoryForTests(() => ({
       models: {
-        generateContent: async (args: Record<string, unknown>) => {
+        generateContent: async (args) => {
           if (String(args.model ?? '') === 'gemini-3.5-flash') {
             dailyQuotaAttempts += 1;
             throw Object.assign(

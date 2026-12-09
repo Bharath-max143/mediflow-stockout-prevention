@@ -6,29 +6,31 @@ MediFlow AI is a full-stack autonomous medicine supply intelligence platform bui
 
 ```text
 +------------------------------------------------------------------------------+
-|  React 19 Frontend (Vite + Tailwind CSS v4 + Recharts + WCAG 2.1 AA UI)      |
-|  - Command Center, Agent Control, Crisis Prevention, Forecasting, Expiry,    |
-|    Redistribution, Procurement, Facility Network, Digital Twin, Assistant    |
+|  React 19 Frontend (Vite 8 + Tailwind CSS v4 + Recharts + WCAG 2.1 AA UI)    |
+|  - Eager Command Center + Lazy-Loaded Secondary Modules (React.lazy/Suspense)|
+|  - Dedicated OperatorAuthModal ("Try Demo — Evaluator Access" + Operator)    |
 |  - In-Memory Bearer Auth Token (never stored in localStorage/sessionStorage) |
 +------------------------------------+-----------------------------------------+
                                      | REST JSON + Bearer Token + Confirmation Header
 +------------------------------------v-----------------------------------------+
-|  Express API Layer (server/app.ts + server.ts)                               |
-|  - Security Middleware: Scrypt + HMAC-SHA256 Auth, RBAC (admin/approver/     |
-|    analyst), Sliding-Window Rate Limiter, Strict Zod Request Validation      |
+|  Express API Layer (server/app.ts + server/routes/* + server/middleware/*)   |
+|  - authRoutes, analyticsRoutes, inventoryRoutes, proposalRoutes, aiRoutes    |
+|  - Scrypt + HMAC-SHA256 Auth, RBAC (admin/approver/analyst/demo_evaluator),  |
+|    Layered Sliding-Window Rate Limiters, Strict Zod Request Validation       |
 +------------------------------------+-----------------------------------------+
           |                          |                          |
           v                          v                          v
 +--------------------+    +---------------------+    +-------------------------+
-| Multi-Agent Layer  |    | Deterministic Core  |    | Persistent State Store  |
+| Multi-Agent Layer  |    | Deterministic Core  |    | Storage & Sandboxes     |
 | server/geminiAgents|    | server/engines/*    |    | server/store.ts         |
-| - 7-Agent Loop     |    | - Backtested WMA/   |    | - Transactional Stock   |
-| - Dynamic Plan     |    |   SES/Holt Forecast |    |   Reservation & Locks   |
-| - 22 Tools         |    | - Strict FEFO       |    | - Idempotency Guards    |
-| - Dual Smoke Test  |    |   Expiry Engine     |    | - Non-Dropping Deferred |
-| - Fallback Mode    |    | - Redistribution &  |    |   Auto-Analysis Queue   |
-|                    |    |   Procurement Opt   |    | - Versioned Cache       |
-|                    |    | - Safety Guardrails |    |   Invalidation          |
+| + server/ai/*      |    | - Backtested WMA/   |    | + server/storage/*      |
+| - geminiClient.ts  |    |   SES/Holt Forecast |    | - sessionRegistry.ts    |
+| - capabilityProbe  |    | - Strict FEFO       |    |   (AsyncLocalStorage,   |
+| - workflowPhases   |    |   Expiry Engine     |    |    LRU + 2h TTL)        |
+| - assistant.ts     |    | - Redistribution &  |    | - csvCodec.ts (RFC-4180 |
+| - 22 Tools (Map)   |    |   Procurement Opt   |    |   + Formula Sanitizer)  |
+| - Fallback Mode    |    | - Safety Guardrails |    | - Transactional Locks & |
+|                    |    | - Versioned Cache   |    |   Deferred Auto-Queue   |
 +--------------------+    +---------------------+    +-------------------------+
 ```
 
@@ -36,22 +38,37 @@ MediFlow AI is a full-stack autonomous medicine supply intelligence platform bui
 
 | Module | Responsibility |
 | --- | --- |
-| `server/security/auth.ts` | Salted `crypto.scrypt` password hashing, constant-time comparisons, mandatory `ADMIN_SETUP_SECRET` first-run admin bootstrap, `ADMIN_PASSCODE` override, server-assigned RBAC (`admin`, `approver`, `analyst`), HMAC-SHA256 Bearer tokens with `jti` revocation. |
+| `server/app.ts` | Thin Express composition root configuring `trust proxy`, security headers, JSON parsing, request-scoped demo sandbox routing, route modules, and JSON `404` / centralized error handlers. |
+| `server/middleware/authMiddleware.ts` | Bearer token extraction, RBAC middleware (`requireAuth`), mandatory `X-Human-Approval-Confirmed: true` guard, typed `getRequestOperator()`, and `parseBody()` / `sendActionResult()` helpers. |
+| `server/routes/authRoutes.ts` | First-run `ADMIN_SETUP_SECRET`-protected bootstrap, scrypt login, isolated evaluator demo sessions (`POST /api/auth/demo-session`), token revocation & sandbox disposal logout, and admin-only operator management. |
+| `server/routes/analyticsRoutes.ts` | Network overview KPIs, forecasts, FEFO expiry lists, isolated Digital Twin simulation, Crisis Prevention baseline vs. intervention telemetry, and authenticated cache telemetry. |
+| `server/routes/inventoryRoutes.ts` | Risk thresholds, filtered batch inspection (O(1) `Map` lookups), reservation-safe batch adjustments, PO delay simulation, authenticated CSV import/export, crisis scenario reset, and admin-only dataset reset. |
+| `server/routes/proposalRoutes.ts` | Human-in-the-loop transfer lifecycle (`modify`, `approve`, `dispatch`, `complete`, `reject`, `cancel`) and procurement approval/rejection routes. |
+| `server/routes/aiRoutes.ts` | Gemini status reporting, live capability smoke test, model catalog discovery, multi-agent workflow trigger/stop, and AI Decision Assistant chat. |
+| `server/security/auth.ts` | Salted `crypto.scrypt` password hashing, constant-time comparisons, Zod-validated user & token schemas, server-assigned RBAC (`admin`, `approver`, `analyst`, `demo_evaluator`), and HMAC-SHA256 Bearer tokens with `jti` revocation. |
 | `server/security/schemas.ts` | Strict Zod validation schemas rejecting `NaN`, non-finite numbers, negative quantities, malformed IDs, and unexpected fields (including client-supplied roles). |
-| `server/security/rateLimiter.ts` | Sliding-window rate limiters for auth (`25/15m`), AI & assistant routes (`20/5m`), and mutation endpoints (`60/5m`) with `Retry-After` and `X-RateLimit-*` headers. |
-| `server/engines/cache.ts` | WeakMap dataset-versioned memoization cache automatically invalidated on every state mutation (`invalidateDatasetCache`). |
-| `server/engines/forecasting.ts` | Walk-forward backtesting across WMA, SES, and Holt Linear Trend, dynamic criticality-weighted safety stock, and 30-day FEFO-aware inventory trajectories. |
-| `server/engines/expiry.ts` | Sequential FEFO consumption simulation across batches without double-counting; quarantines already-expired stock. |
-| `server/engines/validation.ts` | Unoverridable deterministic safety guardrails (expired stock block, cold-chain 2–8°C route & facility validation, donor safety-stock floor, usable batch ceiling, duplicate reservation block). |
-| `server/engines/redistribution.ts` | Multi-objective constrained redistribution optimizer (honoring Supervisor priority facilities/medicines) and post-redistribution procurement calculator accounting for incoming POs. |
-| `server/engines/simulation.ts` | Baseline vs. intervention impact comparison and isolated deep-cloned Digital Twin stress-test runner. |
-| `server/tools.ts` | All 22 executable tool declarations and validated, token-compact executors for Gemini function calling. Human approval/execution endpoints are intentionally excluded. |
-| `server/geminiAgents.ts` | Configurable `GEMINI_MODEL` client, dual capability smoke test (structured JSON + function calling round-trip), dynamic Supervisor execution plan delegation, bounded replanning, and clearly labelled Algorithm-Only Fallback Mode. |
-| `server/store.ts` | Atomic JSON persistence, reservation locking, duplicate approval/completion idempotency, sanitized CSV import/export, and non-dropping deferred auto-analysis trigger queue. |
+| `server/security/rateLimiter.ts` | Sliding-window rate limiters for auth, demo creation, reads, simulations, exports, mutations, and layered AI limits (per-session, per-IP demo anti-rotation, and global Gemini quota) with `Retry-After` and `X-RateLimit-*` headers. |
+| `server/ai/geminiClient.ts` | Configurable `GEMINI_MODEL` / `GEMINI_FALLBACK_MODEL` resolution, ordered verified failover chain, daily-quota fail-fast (0 retries + cooldown) vs. bounded transient retry backoff, and request timeout guards. |
+| `server/ai/capabilityProbe.ts` | Dual live capability verification (structured JSON schema output + `mediflow_smoke_probe` function-calling round-trip) and live `ai.models.list()` model catalog filtering. |
+| `server/ai/workflowPhases.ts` | Cohesive execution modules for all 7 workflow phases (Supervisor inspection loop + Zod-validated structured plan, Demand Forecasting, Expiry Intelligence, Redistribution, mandatory Safety Validation with bounded replan, Procurement, and Decision Intelligence synthesis). |
+| `server/ai/assistant.ts` | Multi-turn AI Decision Assistant with prompt-injection fencing, clinical non-diagnosis guardrail, bounded tool-calling rounds, automatic model failover, and deterministic supply-chain fallback. |
+| `server/geminiAgents.ts` | Thin session-scoped workflow coordinator delegating to `server/ai/*` and maintaining full backward-compatible public exports. |
+| `server/tools.ts` | All 22 executable tool declarations and handler-map dispatch (`TOOL_HANDLERS`) with O(1) facility/medicine lookups and compact token budgets. Human approval/execution endpoints are intentionally excluded. |
+| `server/storage/sessionRegistry.ts` | Generic `AsyncLocalStorage` demo sandbox registry with transparent `Proxy` dispatch, LRU eviction (`MAX_CONCURRENT_DEMO_SESSIONS = 50`), and 2-hour idle TTL pruning. |
+| `server/storage/csvCodec.ts` | RFC-4180 CSV parser, CSV export with formula-injection sanitization, and validated batch import using O(1) `Map`/`Set` lookups. |
+| `server/store.ts` | Atomic JSON persistence with persisted-dataset validation, transactional reservation locking, duplicate approval/completion idempotency, crisis scenario reset, and non-dropping deferred auto-analysis queue. |
+| `server/engines/*` | Deterministic core (`cache.ts`, `forecasting.ts`, `expiry.ts`, `validation.ts`, `redistribution.ts`, `simulation.ts`) with WeakMap dataset-versioned memoization invalidated on every mutation. |
 
-## 3. Dynamic Supervisor Delegation & Safety Invariants
+## 3. Frontend Architecture & Code Splitting
 
-1. **Observe & Plan**: The Supervisor Agent inspects live network conditions and produces a Zod-validated `SupervisorExecutionPlan` specifying `selectedAgents`, `priorityFacilityIds`, `priorityMedicineIds`, `runProcurementAfterRedistribution`, and `skipReasons`.
-2. **Dynamic Selection**: Only agents selected in `selectedAgents` execute; omitted agents remain `idle` with explicit skip rationale recorded in the workflow audit trail.
-3. **Unskippable Safety Guardrail**: Whenever redistribution or procurement proposals are generated, the deterministic **Safety & Validation Agent** executes unconditionally regardless of LLM output.
-4. **Human-in-the-Loop Execution**: No agent or tool has access to approve, dispatch, complete, or modify simulated inventory. All mutations require a verified `admin` or `approver` Bearer token plus explicit `X-Human-Approval-Confirmed: true`.
+- **Shell & Entry (`src/App.tsx`):** Eagerly loads `CommandCenter` and `OperatorAuthModal` for fast initial paint (`60.68 kB` / `13.66 kB` gzip main app chunk).
+- **Route-Level Lazy Loading:** All 10 secondary workspace views (`AgentControlView`, `CrisisPreventionView`, `ForecastingView`, `ExpiryView`, `RedistributionView`, `ProcurementView`, `FacilityNetworkView`, `DigitalTwinView`, `DecisionAssistantView`, `DataAuditView`) load on demand via `React.lazy` + `<Suspense>` (`8.0–24.5 kB` per chunk).
+- **Vendor Chunk Separation (`vite.config.ts`):** Separates cacheable `vendor-react`, `vendor-charts`, and `vendor-icons` bundles via Rolldown `codeSplitting.groups`, keeping every production chunk below `500 kB` with zero build warnings.
+- **Shared Frontend Utilities (`src/lib/uiHelpers.ts`, `src/shared/errors.ts`):** Centralizes `TabId`, chart tooltip themes, semantic risk label classes, display formatters, and typed error extraction.
+
+## 4. Dynamic Supervisor Delegation & Safety Invariants
+
+1. **Observe & Plan:** The Supervisor Agent inspects live network conditions via read-only tools and produces a Zod-validated `SupervisorExecutionPlan` specifying `selectedAgents`, `priorityFacilityIds`, `priorityMedicineIds`, `runProcurementAfterRedistribution`, and `skipReasons`.
+2. **Dynamic Selection:** Only agents selected in `selectedAgents` execute; omitted agents remain `idle` with explicit skip rationale recorded in the workflow audit trail.
+3. **Unskippable Safety Guardrail:** Whenever redistribution or procurement proposals are generated, the deterministic **Safety & Validation Agent** executes unconditionally regardless of LLM output.
+4. **Human-in-the-Loop Execution:** No agent or tool has access to approve, dispatch, complete, or modify simulated inventory. All mutations require a verified `admin`, `approver`, or sandboxed `demo_evaluator` Bearer token plus explicit `X-Human-Approval-Confirmed: true`.

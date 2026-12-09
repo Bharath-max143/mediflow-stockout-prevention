@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
@@ -21,21 +20,27 @@ import {
   validateTransferProposal,
 } from './engines.ts';
 import { addDaysIso, CRISIS_SCENARIO_IDS, createSeedDataset } from './seedData.ts';
+import {
+  applyInventoryCsvImport,
+  exportInventoryBatchesCsv,
+  sanitizeText,
+} from './storage/csvCodec.ts';
+import { createSessionStoreRegistry } from './storage/sessionRegistry.ts';
+
+export { sanitizeText };
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const STATE_FILE = path.resolve(DATA_DIR, 'mediflow-state.json');
 
-export function sanitizeText(input: unknown): string {
-  if (typeof input !== 'string') return '';
-  let out = '';
-  for (let i = 0; i < input.length; i++) {
-    const code = input.charCodeAt(i);
-    const ch = input[i];
-    if (code >= 0x20 && code !== 0x7f && ch !== '<' && ch !== '>') {
-      out += ch;
-    }
-  }
-  return out.replace(/^[=+\-@]+/, '').trim();
+function isValidPersistedDataset(value: unknown): value is NetworkDataset {
+  if (typeof value !== 'object' || value === null) return false;
+  if (!('facilities' in value) || !('medicines' in value) || !('batches' in value)) return false;
+  return (
+    Array.isArray(value.facilities) &&
+    value.facilities.length === 10 &&
+    Array.isArray(value.medicines) &&
+    Array.isArray(value.batches)
+  );
 }
 
 export class MediFlowStore {
@@ -60,8 +65,8 @@ export class MediFlowStore {
         }
         if (fs.existsSync(STATE_FILE)) {
           const raw = fs.readFileSync(STATE_FILE, 'utf8');
-          const parsed = JSON.parse(raw) as NetworkDataset;
-          if (parsed && Array.isArray(parsed.facilities) && parsed.facilities.length === 10) {
+          const parsed: unknown = JSON.parse(raw);
+          if (isValidPersistedDataset(parsed)) {
             return parsed;
           }
         }
@@ -731,184 +736,28 @@ export class MediFlowStore {
   }
 
   public exportInventoryCsv(): string {
-    const headers = [
-      'batch_id',
-      'facility_id',
-      'facility_name',
-      'medicine_id',
-      'medicine_name',
-      'strength',
-      'batch_number',
-      'quantity',
-      'reserved_quantity',
-      'manufacturing_date',
-      'expiry_date',
-      'unit_cost_inr',
-    ];
-    const rows = this.dataset.batches.map((b) => {
-      const fac = this.dataset.facilities.find((f) => f.id === b.facilityId);
-      const med = this.dataset.medicines.find((m) => m.id === b.medicineId);
-      const cols = [
-        b.id,
-        b.facilityId,
-        fac?.name ?? '',
-        b.medicineId,
-        med?.name ?? '',
-        med?.strength ?? '',
-        b.batchNumber,
-        String(b.quantity),
-        String(b.reservedQuantity),
-        b.manufacturingDate,
-        b.expiryDate,
-        String(b.unitCostInr),
-      ];
-      return cols.map((v) => `"${sanitizeText(v).replace(/"/g, '""')}"`).join(',');
-    });
-    return [headers.join(','), ...rows].join('\n');
+    return exportInventoryBatchesCsv(this.dataset);
   }
 
   public importInventoryCsv(
     csvText: string,
     operatorName: string
   ): { ok: boolean; importedCount: number; updatedCount: number; errors: string[] } {
-    if (typeof csvText !== 'string' || csvText.trim().length === 0) {
-      return { ok: false, importedCount: 0, updatedCount: 0, errors: ['CSV payload is empty.'] };
-    }
-    if (csvText.length > 500_000) {
-      return { ok: false, importedCount: 0, updatedCount: 0, errors: ['CSV payload exceeds 500KB safety limit.'] };
-    }
-
-    const lines = csvText
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => l.length > 0);
-    if (lines.length < 2) {
-      return {
-        ok: false,
-        importedCount: 0,
-        updatedCount: 0,
-        errors: ['CSV must include a header row and at least one data row.'],
-      };
-    }
-
-    const parseCsvLine = (line: string): string[] => {
-      const out: string[] = [];
-      let cur = '';
-      let inQuotes = false;
-      for (let i = 0; i < line.length; i++) {
-        const ch = line[i];
-        if (ch === '"') {
-          if (inQuotes && line[i + 1] === '"') {
-            cur += '"';
-            i++;
-          } else {
-            inQuotes = !inQuotes;
-          }
-        } else if (ch === ',' && !inQuotes) {
-          out.push(cur.trim());
-          cur = '';
-        } else {
-          cur += ch;
-        }
-      }
-      out.push(cur.trim());
-      return out;
-    };
-
-    const headers = parseCsvLine(lines[0]).map((h) => h.toLowerCase().trim());
-    const idxFac = headers.indexOf('facility_id');
-    const idxMed = headers.indexOf('medicine_id');
-    const idxBatch = headers.indexOf('batch_number');
-    const idxQty = headers.indexOf('quantity');
-    const idxExp = headers.indexOf('expiry_date');
-    const idxMfg = headers.indexOf('manufacturing_date');
-
-    if (idxFac < 0 || idxMed < 0 || idxQty < 0 || idxExp < 0) {
-      return {
-        ok: false,
-        importedCount: 0,
-        updatedCount: 0,
-        errors: ['Required columns missing: facility_id, medicine_id, quantity, expiry_date.'],
-      };
-    }
-
-    const errors: string[] = [];
-    let importedCount = 0;
-    let updatedCount = 0;
-    const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
-
-    for (let i = 1; i < Math.min(lines.length, 501); i++) {
-      const cols = parseCsvLine(lines[i]);
-      const facilityId = sanitizeText(cols[idxFac] ?? '');
-      const medicineId = sanitizeText(cols[idxMed] ?? '');
-      const batchNumber = sanitizeText(cols[idxBatch] ?? `CSV-${Date.now().toString(36)}-${i}`);
-      const quantity = Number(cols[idxQty]);
-      const expiryDate = sanitizeText(cols[idxExp] ?? '');
-      const manufacturingDate =
-        idxMfg >= 0 && isoDateRegex.test(sanitizeText(cols[idxMfg] ?? ''))
-          ? sanitizeText(cols[idxMfg])
-          : addDaysIso(this.dataset.referenceDate, -60);
-
-      const fac = this.dataset.facilities.find((f) => f.id === facilityId);
-      const med = this.dataset.medicines.find((m) => m.id === medicineId);
-      if (!fac) {
-        errors.push(`Row ${i + 1}: Unknown facility_id "${facilityId}".`);
-        continue;
-      }
-      if (!med) {
-        errors.push(`Row ${i + 1}: Unknown medicine_id "${medicineId}".`);
-        continue;
-      }
-      if (!Number.isInteger(quantity) || !Number.isFinite(quantity) || quantity < 0 || quantity > 50000) {
-        errors.push(`Row ${i + 1}: Invalid quantity "${cols[idxQty]}".`);
-        continue;
-      }
-      if (!isoDateRegex.test(expiryDate)) {
-        errors.push(`Row ${i + 1}: Invalid expiry_date "${expiryDate}" (use YYYY-MM-DD).`);
-        continue;
-      }
-
-      const existing = this.dataset.batches.find(
-        (b) => b.facilityId === facilityId && b.medicineId === medicineId && b.batchNumber === batchNumber
-      );
-      if (existing) {
-        existing.quantity = Math.max(existing.reservedQuantity, quantity);
-        existing.expiryDate = expiryDate;
-        updatedCount++;
-      } else {
-        this.dataset.batches.push({
-          id: `BAT-CSV-${Date.now().toString(36).toUpperCase()}-${i}`,
-          facilityId,
-          medicineId,
-          batchNumber,
-          quantity,
-          reservedQuantity: 0,
-          manufacturingDate,
-          expiryDate,
-          unitCostInr: med.unitCostInr,
-        });
-        importedCount++;
-      }
-    }
-
-    if (importedCount > 0 || updatedCount > 0) {
+    const result = applyInventoryCsvImport(this.dataset, csvText);
+    if (result.ok) {
       this.addAudit(
         operatorName,
         'CSV_INVENTORY_IMPORTED',
         'inventory',
         'CSV-BATCH',
-        `Imported ${importedCount} new batches and updated ${updatedCount} existing batches via validated CSV upload.`,
+        `Imported ${result.importedCount} new batches and updated ${result.updatedCount} existing batches via validated CSV upload.`,
         true
       );
-      this.queueAutoAnalysis(`CSV import (${importedCount} new, ${updatedCount} updated batches)`);
+      this.queueAutoAnalysis(
+        `CSV import (${result.importedCount} new, ${result.updatedCount} updated batches)`
+      );
     }
-
-    return {
-      ok: importedCount > 0 || updatedCount > 0,
-      importedCount,
-      updatedCount,
-      errors,
-    };
+    return result;
   }
 
   public getNetworkKpis() {
@@ -950,132 +799,20 @@ export class MediFlowStore {
 
 export const primaryStore = new MediFlowStore();
 
-interface SessionStoreContext {
-  sessionKey: string;
-  store: MediFlowStore;
-}
+const sessionRegistry = createSessionStoreRegistry(
+  primaryStore,
+  () => new MediFlowStore({ persistEnabled: false })
+);
 
-interface ManagedDemoSession {
-  store: MediFlowStore;
-  createdAt: number;
-  lastAccessedAt: number;
-}
-
-const MAX_CONCURRENT_DEMO_SESSIONS = 50;
-const DEMO_SESSION_IDLE_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
-
-const sessionContextStorage = new AsyncLocalStorage<SessionStoreContext>();
-const demoSessionStores = new Map<string, ManagedDemoSession>();
-let sharedAutoAnalysisHandler: ((reasons: string[]) => boolean | Promise<boolean>) | null = null;
-
-function pruneExpiredDemoSessions(now = Date.now()): void {
-  for (const [sessionId, entry] of demoSessionStores.entries()) {
-    if (now - entry.lastAccessedAt > DEMO_SESSION_IDLE_TTL_MS) {
-      entry.store.clearAutoAnalysisTimers();
-      demoSessionStores.delete(sessionId);
-    }
-  }
-}
-
-export function getOrCreateDemoStore(demoSessionId: string): MediFlowStore {
-  const now = Date.now();
-  pruneExpiredDemoSessions(now);
-
-  const existing = demoSessionStores.get(demoSessionId);
-  if (existing) {
-    existing.lastAccessedAt = now;
-    return existing.store;
-  }
-
-  // Enforce bounded memory by evicting the least-recently-used demo sandbox when at capacity
-  if (demoSessionStores.size >= MAX_CONCURRENT_DEMO_SESSIONS) {
-    let oldestKey: string | null = null;
-    let oldestAccess = Number.POSITIVE_INFINITY;
-    for (const [key, entry] of demoSessionStores.entries()) {
-      if (entry.lastAccessedAt < oldestAccess) {
-        oldestAccess = entry.lastAccessedAt;
-        oldestKey = key;
-      }
-    }
-    if (oldestKey) {
-      demoSessionStores.get(oldestKey)?.store.clearAutoAnalysisTimers();
-      demoSessionStores.delete(oldestKey);
-    }
-  }
-
-  // Isolated in-memory store: never reads or writes primary data/mediflow-state.json
-  const sandboxStore = new MediFlowStore({ persistEnabled: false });
-  if (sharedAutoAnalysisHandler) {
-    const handler = sharedAutoAnalysisHandler;
-    sandboxStore.registerAutoAnalysisHandler((reasons) =>
-      runWithDemoSession(demoSessionId, () => handler(reasons))
-    );
-  }
-  demoSessionStores.set(demoSessionId, {
-    store: sandboxStore,
-    createdAt: now,
-    lastAccessedAt: now,
-  });
-  return sandboxStore;
-}
-
-export function runWithDemoSession<T>(demoSessionId: string, fn: () => T): T {
-  const demoStore = getOrCreateDemoStore(demoSessionId);
-  return sessionContextStorage.run({ sessionKey: demoSessionId, store: demoStore }, fn);
-}
-
-export function getActiveSessionKey(): string {
-  return sessionContextStorage.getStore()?.sessionKey ?? 'primary';
-}
-
-export function getActiveStore(): MediFlowStore {
-  return sessionContextStorage.getStore()?.store ?? primaryStore;
-}
-
-export function disposeDemoSession(demoSessionId: string): boolean {
-  const entry = demoSessionStores.get(demoSessionId);
-  if (!entry) return false;
-  entry.store.clearAutoAnalysisTimers();
-  demoSessionStores.delete(demoSessionId);
-  return true;
-}
-
-export function clearAllDemoSessions(): void {
-  for (const entry of demoSessionStores.values()) {
-    entry.store.clearAutoAnalysisTimers();
-  }
-  demoSessionStores.clear();
-}
-
-export function getActiveDemoSessionCount(): number {
-  pruneExpiredDemoSessions();
-  return demoSessionStores.size;
-}
-
-// Transparent session-aware Proxy: routes all store calls to the caller's isolated sandbox when
-// inside a demo_evaluator session context, or to primaryStore for regular operators & read-only views.
-export const store: MediFlowStore = new Proxy(primaryStore, {
-  get(_target, prop) {
-    if (prop === 'registerAutoAnalysisHandler') {
-      return (cb: (reasons: string[]) => boolean | Promise<boolean>) => {
-        const active = getActiveStore();
-        if (active === primaryStore) {
-          sharedAutoAnalysisHandler = cb;
-          primaryStore.registerAutoAnalysisHandler(cb);
-          for (const [demoId, entry] of demoSessionStores.entries()) {
-            entry.store.registerAutoAnalysisHandler((reasons) =>
-              runWithDemoSession(demoId, () => cb(reasons))
-            );
-          }
-          return;
-        }
-        active.registerAutoAnalysisHandler(cb);
-      };
-    }
-    const active = getActiveStore();
-    const value = Reflect.get(active, prop, active);
-    return typeof value === 'function' ? value.bind(active) : value;
-  },
-});
+export const {
+  store,
+  getOrCreateDemoStore,
+  runWithDemoSession,
+  getActiveSessionKey,
+  getActiveStore,
+  disposeDemoSession,
+  clearAllDemoSessions,
+  getActiveDemoSessionCount,
+} = sessionRegistry;
 
 export { getRoute };

@@ -12,8 +12,10 @@ import {
   YAxis,
 } from 'recharts';
 import { SlidersHorizontal } from 'lucide-react';
-import type { ForecastResult, RiskLevel } from '../shared/types';
+import type { ForecastResult } from '../shared/types';
+import { getErrorMessage } from '../shared/errors';
 import { api, type OverviewPayload } from '../lib/api';
+import { CHART_TOOLTIP_STYLE, RISK_LABEL_CLASS, stripSimSuffix } from '../lib/uiHelpers';
 
 interface ForecastingViewProps {
   overview: OverviewPayload;
@@ -22,13 +24,6 @@ interface ForecastingViewProps {
   onRefresh: () => void;
   onNotify: (msg: string, type?: 'info' | 'error') => void;
 }
-
-const RISK_LABEL_CLASS: Record<RiskLevel, string> = {
-  Critical: 'text-red-600 dark:text-red-400 font-semibold',
-  High: 'text-amber-600 dark:text-amber-400 font-semibold',
-  Medium: 'text-sky-600 dark:text-sky-400 font-medium',
-  Low: 'text-emerald-600 dark:text-emerald-400 font-medium',
-};
 
 export function ForecastingView({
   overview,
@@ -161,7 +156,7 @@ export function ForecastingView({
       onNotify('Updated risk classification thresholds and recalculated forecasts.');
       onRefresh();
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to update thresholds', 'error');
+      onNotify(getErrorMessage(err, 'Failed to update thresholds'), 'error');
     } finally {
       savingThresholdsRef.current = false;
     }
@@ -195,6 +190,7 @@ export function ForecastingView({
             Preview with Proposed Transfers
           </label>
           <button
+            type="button"
             onClick={() => setShowThresholds((v) => !v)}
             className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
@@ -243,6 +239,7 @@ export function ForecastingView({
             />
           </div>
           <button
+            type="button"
             onClick={handleSaveThresholds}
             className="px-4 py-1.5 text-xs font-medium rounded-lg bg-teal-600 hover:bg-teal-700 text-white whitespace-nowrap cursor-pointer"
           >
@@ -309,15 +306,7 @@ export function ForecastingView({
                     <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
                     <XAxis dataKey="day" tickFormatter={(d) => `D+${d}`} tick={{ fontSize: 11, fill: '#64748b' }} />
                     <YAxis tick={{ fontSize: 11, fill: '#64748b' }} width={40} />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: '#0f172a',
-                        borderColor: '#334155',
-                        borderRadius: 8,
-                        color: '#f8fafc',
-                        fontSize: 12,
-                      }}
-                    />
+                    <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
                     <ReferenceLine
                       y={detail.safetyStock}
                       stroke="#d97706"
@@ -360,15 +349,7 @@ export function ForecastingView({
                     <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
                     <XAxis dataKey="day" tick={{ fontSize: 10, fill: '#64748b' }} interval={8} />
                     <YAxis tick={{ fontSize: 11, fill: '#64748b' }} width={36} />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: '#0f172a',
-                        borderColor: '#334155',
-                        borderRadius: 8,
-                        color: '#f8fafc',
-                        fontSize: 12,
-                      }}
-                    />
+                    <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
                     <Line type="monotone" dataKey="actual" name="Actual Daily Use" stroke="#334155" strokeWidth={1.75} dot={false} />
                     <Line type="monotone" dataKey="expected" name="Selected Baseline" stroke="#059669" strokeDasharray="4 4" strokeWidth={2} dot={false} />
                   </LineChart>
@@ -410,6 +391,7 @@ export function ForecastingView({
               { id: 'ALL', label: 'All Pairs' },
             ].map((tab) => (
               <button
+                type="button"
                 key={tab.id}
                 onClick={() => setRiskFilter(tab.id)}
                 className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -442,36 +424,46 @@ export function ForecastingView({
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                <th className="py-2 pr-3 font-medium">Facility</th>
-                <th className="py-2 pr-3 font-medium">Medicine</th>
-                <th className="py-2 pr-3 font-medium">Model</th>
-                <th className="py-2 pr-3 font-medium text-right">Usable</th>
-                <th className="py-2 pr-3 font-medium text-right">In PO</th>
-                <th className="py-2 pr-3 font-medium text-right">Daily</th>
-                <th className="py-2 pr-3 font-medium text-right">Safety</th>
-                <th className="py-2 pr-3 font-medium text-right">Stockout</th>
-                <th className="py-2 pr-3 font-medium text-right">7d Gap</th>
-                <th className="py-2 pr-3 font-medium text-right">14d Gap</th>
-                <th className="py-2 pr-3 font-medium text-right">30d Gap</th>
-                <th className="py-2 font-medium text-right">Risk</th>
+                <th scope="col" className="py-2 pr-3 font-medium">Facility</th>
+                <th scope="col" className="py-2 pr-3 font-medium">Medicine</th>
+                <th scope="col" className="py-2 pr-3 font-medium">Model</th>
+                <th scope="col" className="py-2 pr-3 font-medium text-right">Usable</th>
+                <th scope="col" className="py-2 pr-3 font-medium text-right">In PO</th>
+                <th scope="col" className="py-2 pr-3 font-medium text-right">Daily</th>
+                <th scope="col" className="py-2 pr-3 font-medium text-right">Safety</th>
+                <th scope="col" className="py-2 pr-3 font-medium text-right">Stockout</th>
+                <th scope="col" className="py-2 pr-3 font-medium text-right">7d Gap</th>
+                <th scope="col" className="py-2 pr-3 font-medium text-right">14d Gap</th>
+                <th scope="col" className="py-2 pr-3 font-medium text-right">30d Gap</th>
+                <th scope="col" className="py-2 font-medium text-right">Risk</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
               {filtered.slice(0, 45).map((fc) => {
                 const isSelected =
                   activePair.facilityId === fc.facilityId && activePair.medicineId === fc.medicineId;
+                const selectPair = () =>
+                  setActivePair({ facilityId: fc.facilityId, medicineId: fc.medicineId });
                 return (
                   <tr
                     key={`${fc.facilityId}-${fc.medicineId}`}
-                    onClick={() => setActivePair({ facilityId: fc.facilityId, medicineId: fc.medicineId })}
-                    className={`cursor-pointer transition-colors ${
+                    tabIndex={0}
+                    aria-selected={isSelected}
+                    onClick={selectPair}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        selectPair();
+                      }
+                    }}
+                    className={`cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-teal-500 ${
                       isSelected
                         ? 'bg-teal-50/70 dark:bg-teal-950/40'
                         : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
                     }`}
                   >
                     <td className="py-2.5 pr-3 font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                      {fc.facilityName.replace(' (Sim)', '')}
+                      {stripSimSuffix(fc.facilityName)}
                     </td>
                     <td className="py-2.5 pr-3 text-slate-700 dark:text-slate-300 whitespace-nowrap">
                       {fc.medicineName}

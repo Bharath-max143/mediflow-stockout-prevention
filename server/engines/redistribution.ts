@@ -90,19 +90,17 @@ export function optimizeRedistributionPlan(
     if (!med) continue;
 
     const candidateBatches = expiryAll
-      .filter((eb) => {
-        if (eb.medicineId !== rec.medicineId) return false;
-        if (eb.facilityId === rec.facilityId) return false;
-        if (options.excludeFacilityId && eb.facilityId === options.excludeFacilityId) return false;
-        if (eb.daysUntilExpiry <= med.minShelfLifeDaysOnTransfer + 1) return false;
-        if (eb.transferableSurplusQty <= 0) return false;
+      .flatMap((eb) => {
+        if (eb.medicineId !== rec.medicineId) return [];
+        if (eb.facilityId === rec.facilityId) return [];
+        if (options.excludeFacilityId && eb.facilityId === options.excludeFacilityId) return [];
+        if (eb.daysUntilExpiry <= med.minShelfLifeDaysOnTransfer + 1) return [];
+        if (eb.transferableSurplusQty <= 0) return [];
         const route = getRoute(dataset, eb.facilityId, rec.facilityId);
-        if (!route) return false;
-        if (med.storageRequirement === 'ColdChain_2_8C' && !route.coldChainSupported) return false;
-        return eb.daysUntilExpiry - route.transitDays >= med.minShelfLifeDaysOnTransfer;
-      })
-      .map((eb) => {
-        const route = getRoute(dataset, eb.facilityId, rec.facilityId)!;
+        if (!route) return [];
+        if (med.storageRequirement === 'ColdChain_2_8C' && !route.coldChainSupported) return [];
+        if (eb.daysUntilExpiry - route.transitDays < med.minShelfLifeDaysOnTransfer) return [];
+
         const donorForecast = forecasts.find(
           (f) => f.facilityId === eb.facilityId && f.medicineId === eb.medicineId
         );
@@ -112,7 +110,7 @@ export function optimizeRedistributionPlan(
           rec.stockoutInDays !== null && route.transitDays >= rec.stockoutInDays ? 4000 : 0;
         const transportCost = Math.round(route.costInr * (options.transportCostMultiplier ?? 1));
         const score = transportCost + latePenalty + wastageBonus + expiryUrgencyBonus;
-        return { eb, route, donorForecast, transportCost, score };
+        return [{ eb, route, donorForecast, transportCost, score }];
       })
       .sort((a, b) => a.score - b.score);
 

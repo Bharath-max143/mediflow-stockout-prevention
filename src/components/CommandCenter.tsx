@@ -13,20 +13,14 @@ import {
 import { ArrowRight, Play, ShieldAlert } from 'lucide-react';
 import type { OverviewPayload } from '../lib/api';
 import { formatInr } from '../lib/api';
+import { CHART_TOOLTIP_STYLE, RISK_LABEL_CLASS, stripSimSuffix, type TabId } from '../lib/uiHelpers';
 
 interface CommandCenterProps {
   overview: OverviewPayload;
-  onNavigate: (tab: string) => void;
+  onNavigate: (tab: TabId) => void;
   onRunAgents: () => void;
   agentsRunning: boolean;
 }
-
-const RISK_TEXT_CLASS: Record<string, string> = {
-  Critical: 'text-red-600 dark:text-red-400 font-semibold',
-  High: 'text-amber-600 dark:text-amber-400 font-semibold',
-  Medium: 'text-sky-600 dark:text-sky-400 font-medium',
-  Low: 'text-emerald-600 dark:text-emerald-400 font-medium',
-};
 
 export function CommandCenter({
   overview,
@@ -74,6 +68,7 @@ export function CommandCenter({
         </div>
         <div className="flex flex-wrap items-center gap-3 shrink-0">
           <button
+            type="button"
             onClick={() => onNavigate('crisis')}
             className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 cursor-pointer"
           >
@@ -81,6 +76,7 @@ export function CommandCenter({
             Crisis Prevention Demo
           </button>
           <button
+            type="button"
             onClick={onRunAgents}
             disabled={agentsRunning}
             className="px-4 py-2 text-sm font-medium rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 cursor-pointer"
@@ -135,6 +131,7 @@ export function CommandCenter({
             </p>
           </div>
           <button
+            type="button"
             onClick={() => onNavigate('twin')}
             className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
           >
@@ -196,6 +193,7 @@ export function CommandCenter({
               </p>
             </div>
             <button
+              type="button"
               onClick={() => onNavigate('forecasting')}
               className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
             >
@@ -212,15 +210,7 @@ export function CommandCenter({
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
                 <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} interval={5} />
                 <YAxis tick={{ fontSize: 11, fill: '#64748b' }} width={46} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#0f172a',
-                    borderColor: '#334155',
-                    borderRadius: 8,
-                    color: '#f8fafc',
-                    fontSize: 12,
-                  }}
-                />
+                <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
                 <Area
                   type="monotone"
                   dataKey="historicalConsumption"
@@ -257,6 +247,7 @@ export function CommandCenter({
               </p>
             </div>
             <button
+              type="button"
               onClick={() => onNavigate('network')}
               className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
             >
@@ -273,15 +264,7 @@ export function CommandCenter({
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
                 <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#64748b' }} />
                 <YAxis tick={{ fontSize: 11, fill: '#64748b' }} width={32} allowDecimals={false} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#0f172a',
-                    borderColor: '#334155',
-                    borderRadius: 8,
-                    color: '#f8fafc',
-                    fontSize: 12,
-                  }}
-                />
+                <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
                 <Bar dataKey="Critical" stackId="risk" fill="#dc2626" radius={[0, 0, 0, 0]} />
                 <Bar dataKey="High" stackId="risk" fill="#d97706" />
                 <Bar dataKey="Medium" stackId="risk" fill="#0284c7" radius={[3, 3, 0, 0]} />
@@ -304,6 +287,7 @@ export function CommandCenter({
               </p>
             </div>
             <button
+              type="button"
               onClick={() => onNavigate('expiry')}
               className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
             >
@@ -323,15 +307,7 @@ export function CommandCenter({
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
                 <XAxis dataKey="bucket" tick={{ fontSize: 11, fill: '#64748b' }} />
                 <YAxis tick={{ fontSize: 11, fill: '#64748b' }} width={40} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#0f172a',
-                    borderColor: '#334155',
-                    borderRadius: 8,
-                    color: '#f8fafc',
-                    fontSize: 12,
-                  }}
-                />
+                <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
                 <Bar dataKey="wastageUnits" name="Est. Wastage Units" radius={[4, 4, 0, 0]}>
                   {expiryBuckets
                     .filter((b) => b.bucket !== '>60d')
@@ -364,6 +340,7 @@ export function CommandCenter({
               </p>
             </div>
             <button
+              type="button"
               onClick={() => onNavigate('redistribution')}
               className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
             >
@@ -374,13 +351,13 @@ export function CommandCenter({
             <table className="w-full text-left border-collapse text-sm">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
-                  <th className="py-2 pr-3 font-medium">Facility</th>
-                  <th className="py-2 pr-3 font-medium">Medicine</th>
-                  <th className="py-2 pr-3 font-medium text-right">Usable</th>
-                  <th className="py-2 pr-3 font-medium text-right">Demand/d</th>
-                  <th className="py-2 pr-3 font-medium text-right">Stockout</th>
-                  <th className="py-2 pr-3 font-medium text-right">14d Gap</th>
-                  <th className="py-2 font-medium text-right">Risk</th>
+                  <th scope="col" className="py-2 pr-3 font-medium">Facility</th>
+                  <th scope="col" className="py-2 pr-3 font-medium">Medicine</th>
+                  <th scope="col" className="py-2 pr-3 font-medium text-right">Usable</th>
+                  <th scope="col" className="py-2 pr-3 font-medium text-right">Demand/d</th>
+                  <th scope="col" className="py-2 pr-3 font-medium text-right">Stockout</th>
+                  <th scope="col" className="py-2 pr-3 font-medium text-right">14d Gap</th>
+                  <th scope="col" className="py-2 font-medium text-right">Risk</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -390,7 +367,7 @@ export function CommandCenter({
                     className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
                   >
                     <td className="py-2.5 pr-3 font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                      {fc.facilityName.replace(' (Sim)', '')}
+                      {stripSimSuffix(fc.facilityName)}
                     </td>
                     <td className="py-2.5 pr-3 text-slate-700 dark:text-slate-300 whitespace-nowrap">
                       {fc.medicineName}
@@ -407,7 +384,7 @@ export function CommandCenter({
                     <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-red-600 dark:text-red-400">
                       {fc.shortage14d > 0 ? `-${fc.shortage14d}` : '0'}
                     </td>
-                    <td className={`py-2.5 text-right text-xs ${RISK_TEXT_CLASS[fc.riskLevel]}`}>
+                    <td className={`py-2.5 text-right text-xs ${RISK_LABEL_CLASS[fc.riskLevel]}`}>
                       {fc.riskLevel}
                     </td>
                   </tr>

@@ -60,11 +60,16 @@ export function clearOperatorSession(): void {
   inMemoryOperatorInfo = null;
 }
 
+function extractApiError(payload: unknown, fallback: string): string {
+  if (typeof payload === 'object' && payload !== null && 'error' in payload) {
+    const err = payload.error;
+    if (typeof err === 'string' && err.trim()) return err;
+  }
+  return fallback;
+}
+
 export async function fetchAuthStatus(): Promise<AuthSystemStatus> {
-  const res = await fetch('/api/auth/status');
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to read auth status');
-  return data as AuthSystemStatus;
+  return apiFetch<AuthSystemStatus>('/api/auth/status');
 }
 
 export async function loginOperator(username: string, password: string): Promise<OperatorSessionInfo> {
@@ -170,7 +175,7 @@ async function apiFetch<T>(
     json = { error: text };
   }
   if (!res.ok) {
-    const errMsg = (json as { error?: string })?.error || `Request failed (${res.status})`;
+    const errMsg = extractApiError(json, `Request failed (${res.status})`);
     if (res.status === 401 && inMemoryOperatorToken) {
       clearOperatorSession();
       onUnauthorizedHandler?.(errMsg);

@@ -11,7 +11,9 @@ import {
 } from 'recharts';
 import { CheckCircle2, Loader2, Play, RotateCcw, ShieldAlert, Truck } from 'lucide-react';
 import type { AgentWorkflowRun } from '../shared/types';
+import { getErrorMessage } from '../shared/errors';
 import { api, formatInr } from '../lib/api';
+import { CHART_TOOLTIP_STYLE } from '../lib/uiHelpers';
 
 interface CrisisPreventionViewProps {
   signedIn: boolean;
@@ -145,7 +147,7 @@ export function CrisisPreventionView({
       onRefresh();
       onNotify(res.message);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Scenario reset failed', 'error');
+      onNotify(getErrorMessage(err, 'Scenario reset failed'), 'error');
     } finally {
       busyRef.current = false;
       if (mountedRef.current) setBusyAction('none');
@@ -235,7 +237,7 @@ export function CrisisPreventionView({
       }
     } catch (err) {
       if (mountedRef.current) {
-        const msg = err instanceof Error ? err.message : 'Crisis analysis failed';
+        const msg = getErrorMessage(err, 'Crisis analysis failed');
         setAnalysisFeedback({ state: 'error', message: msg });
         onNotify(msg, 'error');
       }
@@ -269,7 +271,7 @@ export function CrisisPreventionView({
       skipNextRefreshEffectRef.current = true;
       onRefresh();
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Action failed', 'error');
+      onNotify(getErrorMessage(err, 'Action failed'), 'error');
     } finally {
       busyRef.current = false;
       if (mountedRef.current) setBusyAction('none');
@@ -530,21 +532,17 @@ export function CrisisPreventionView({
               <p className="text-xs text-slate-500 dark:text-slate-400">{chartSubtitle}</p>
             </div>
           </div>
-          <div className="h-64 w-full">
+          <div
+            className="h-64 w-full"
+            role="img"
+            aria-label={`Line chart comparing 14-day ${medicine.name} inventory trajectory at ${recipientFacility.name} with and without AI redistribution`}
+          >
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={chartData} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
                 <XAxis dataKey="day" tick={{ fontSize: 11, fill: '#64748b' }} />
                 <YAxis tick={{ fontSize: 11, fill: '#64748b' }} width={36} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#0f172a',
-                    borderColor: '#334155',
-                    borderRadius: 8,
-                    color: '#f8fafc',
-                    fontSize: 12,
-                  }}
-                />
+                <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
                 <ReferenceLine y={0} stroke="#dc2626" strokeWidth={1.5} />
                 <Line
                   type="monotone"

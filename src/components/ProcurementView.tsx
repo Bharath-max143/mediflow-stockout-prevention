@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
 import { CheckCircle2, Clock, XCircle } from 'lucide-react';
+import { getErrorMessage } from '../shared/errors';
 import { api, formatInr, type OverviewPayload } from '../lib/api';
+import { formatFacilityName, formatMedicineName, formatSupplierName } from '../lib/uiHelpers';
 
 interface ProcurementViewProps {
   overview: OverviewPayload;
@@ -20,14 +22,9 @@ export function ProcurementView({
   const [busyId, setBusyId] = useState<string | null>(null);
   const busyRef = useRef(false);
 
-  const facilityName = (id: string) =>
-    overview.facilities.find((f) => f.id === id)?.name.replace(' (Sim)', '') ?? id;
-  const medicineName = (id: string) => {
-    const m = overview.medicines.find((x) => x.id === id);
-    return m ? `${m.name} ${m.strength}` : id;
-  };
-  const supplierName = (id: string) =>
-    overview.suppliers.find((s) => s.id === id)?.name.replace(' (Sim)', '') ?? id;
+  const facilityName = (id: string) => formatFacilityName(overview.facilities, id);
+  const medicineName = (id: string) => formatMedicineName(overview.medicines, id);
+  const supplierName = (id: string) => formatSupplierName(overview.suppliers, id);
 
   const runAction = async (id: string, fn: () => Promise<unknown>, successMsg: string) => {
     if (busyRef.current) return;
@@ -42,7 +39,7 @@ export function ProcurementView({
       onNotify(successMsg);
       onRefresh();
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Action failed', 'error');
+      onNotify(getErrorMessage(err, 'Action failed'), 'error');
     } finally {
       busyRef.current = false;
       setBusyId(null);
@@ -78,15 +75,15 @@ export function ProcurementView({
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                <th className="py-2 pr-3 font-medium">Facility</th>
-                <th className="py-2 pr-3 font-medium">Medicine</th>
-                <th className="py-2 pr-3 font-medium">Supplier</th>
-                <th className="py-2 pr-3 font-medium text-right">Redist. Offset</th>
-                <th className="py-2 pr-3 font-medium text-right">Order Qty</th>
-                <th className="py-2 pr-3 font-medium text-right">Order / ETA</th>
-                <th className="py-2 pr-3 font-medium text-right">Est. Cost</th>
-                <th className="py-2 pr-3 font-medium text-right">Status</th>
-                <th className="py-2 font-medium text-right">Actions</th>
+                <th scope="col" className="py-2 pr-3 font-medium">Facility</th>
+                <th scope="col" className="py-2 pr-3 font-medium">Medicine</th>
+                <th scope="col" className="py-2 pr-3 font-medium">Supplier</th>
+                <th scope="col" className="py-2 pr-3 font-medium text-right">Redist. Offset</th>
+                <th scope="col" className="py-2 pr-3 font-medium text-right">Order Qty</th>
+                <th scope="col" className="py-2 pr-3 font-medium text-right">Order / ETA</th>
+                <th scope="col" className="py-2 pr-3 font-medium text-right">Est. Cost</th>
+                <th scope="col" className="py-2 pr-3 font-medium text-right">Status</th>
+                <th scope="col" className="py-2 font-medium text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -133,6 +130,7 @@ export function ProcurementView({
                     {pr.status === 'Proposed' ? (
                       <div className="inline-flex items-center gap-1.5">
                         <button
+                          type="button"
                           disabled={busyId === pr.id}
                           onClick={() =>
                             runAction(
@@ -147,6 +145,7 @@ export function ProcurementView({
                           Approve
                         </button>
                         <button
+                          type="button"
                           disabled={busyId === pr.id}
                           onClick={() =>
                             runAction(
@@ -186,14 +185,14 @@ export function ProcurementView({
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                <th className="py-2 pr-3 font-medium">PO ID</th>
-                <th className="py-2 pr-3 font-medium">Facility</th>
-                <th className="py-2 pr-3 font-medium">Medicine</th>
-                <th className="py-2 pr-3 font-medium text-right">Qty</th>
-                <th className="py-2 pr-3 font-medium text-right">Total Cost</th>
-                <th className="py-2 pr-3 font-medium text-right">Expected Arrival</th>
-                <th className="py-2 pr-3 font-medium text-right">Status</th>
-                <th className="py-2 font-medium text-right">Test Disruption</th>
+                <th scope="col" className="py-2 pr-3 font-medium">PO ID</th>
+                <th scope="col" className="py-2 pr-3 font-medium">Facility</th>
+                <th scope="col" className="py-2 pr-3 font-medium">Medicine</th>
+                <th scope="col" className="py-2 pr-3 font-medium text-right">Qty</th>
+                <th scope="col" className="py-2 pr-3 font-medium text-right">Total Cost</th>
+                <th scope="col" className="py-2 pr-3 font-medium text-right">Expected Arrival</th>
+                <th scope="col" className="py-2 pr-3 font-medium text-right">Status</th>
+                <th scope="col" className="py-2 font-medium text-right">Test Disruption</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -229,6 +228,7 @@ export function ProcurementView({
                   </td>
                   <td className="py-2.5 text-right whitespace-nowrap">
                     <button
+                      type="button"
                       disabled={busyId === po.id}
                       onClick={() =>
                         runAction(

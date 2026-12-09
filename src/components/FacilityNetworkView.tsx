@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Snowflake, Truck } from 'lucide-react';
 import type { FacilityHealth, OverviewPayload } from '../lib/api';
 import { formatInr } from '../lib/api';
+import { stripSimSuffix } from '../lib/uiHelpers';
 
 interface FacilityNetworkViewProps {
   overview: OverviewPayload;
@@ -72,7 +73,7 @@ export function FacilityNetworkView({ overview, onAnalyzeFacility }: FacilityNet
             <svg
               viewBox="0 0 820 480"
               className="w-full h-auto min-w-[600px] rounded-lg bg-slate-50 dark:bg-[#0B1220] border border-slate-200/70 dark:border-slate-800"
-              role="img"
+              role="group"
               aria-label="Simulated Hyderabad Healthcare Facility Network Map"
             >
               {/* Subtle Coordinate Grid */}
@@ -118,8 +119,18 @@ export function FacilityNetworkView({ overview, onAnalyzeFacility }: FacilityNet
                 return (
                   <g
                     key={fac.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Select ${stripSimSuffix(fac.name)} (${fac.healthStatus} risk)`}
+                    aria-pressed={isSelected}
                     onClick={() => setSelectedId(fac.id)}
-                    className="cursor-pointer"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedId(fac.id);
+                      }
+                    }}
+                    className="cursor-pointer focus-visible:outline-none"
                   >
                     {isSelected && (
                       <circle cx={x} cy={y} r="20" fill="none" stroke="#0d9488" strokeWidth="2.5" strokeOpacity="0.8" />
@@ -146,7 +157,7 @@ export function FacilityNetworkView({ overview, onAnalyzeFacility }: FacilityNet
                       textAnchor="middle"
                       className="fill-slate-500 dark:fill-slate-400 text-[10px]"
                     >
-                      {fac.name.replace(' (Sim)', '').split(' ').slice(0, 2).join(' ')}
+                      {stripSimSuffix(fac.name).split(' ').slice(0, 2).join(' ')}
                     </text>
                   </g>
                 );
@@ -210,6 +221,7 @@ export function FacilityNetworkView({ overview, onAnalyzeFacility }: FacilityNet
           </div>
 
           <button
+            type="button"
             onClick={() => onAnalyzeFacility(selected.id)}
             className="w-full py-2 px-3 text-xs font-medium rounded-lg bg-teal-600 hover:bg-teal-700 text-white transition-colors cursor-pointer"
           >
